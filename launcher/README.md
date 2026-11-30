@@ -426,12 +426,17 @@ earlier init script shows those states.
 
 `scripts/check_bundle.py <.app|.dmg>` fails when a bundle carries anything
 from the game (names, PS3 file headers, PowerPC/SPU ELFs, big files);
-`.github/workflows/launcher.yml` builds the app on `macos-14` and on
+`.github/workflows/launcher.yml` builds the app on `macos-15` and on
 `windows-latest`, runs the tests and the check, and uploads the zipped
 `.app` and the `.dmg`, and the Windows installers (NSIS `.exe`, `.msi`); on a
-`v*` tag it attaches them to that GitHub release. The builds are not
-code-signed: on macOS right-click the app and choose Open the first time
-(Gatekeeper); on Windows SmartScreen may warn ("More info" > "Run anyway").
+`v*` tag it attaches the macOS ones to that GitHub release (releases are
+macOS only). The macOS app is ad-hoc signed as a whole bundle
+(`signingIdentity: "-"` in `tauri.conf.json`; the workflow checks it with
+`codesign --verify --deep --strict`): a linker-signed executable alone, as
+before 0.4.8, has an invalid bundle signature that macOS 27 reports as
+"damaged". It is not notarized: the first time, open it, then System
+Settings > Privacy & Security > Open Anyway. On Windows SmartScreen may warn
+("More info" > "Run anyway").
 
 ## App updates
 

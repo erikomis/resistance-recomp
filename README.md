@@ -85,9 +85,10 @@ time and about 4 GB free.
 
 1. Download the `.dmg` from the
    [releases page](https://github.com/erikomis/resistance-recomp/releases)
-   (every release so far is a pre-release) and drag the app to Applications.
-   It is not notarized: the first time, right-click > Open (or System Settings
-   > Privacy & Security > Open Anyway).
+   and drag the app to Applications. It is not notarized: open it once, then
+   System Settings > Privacy & Security > **Open Anyway** (on macOS 15 and
+   later, right-click > Open no longer does it). Launchers before 0.4.8 were
+   signed in a way macOS 27 calls "damaged": use 0.4.8 or later.
 2. Open it and press **Install the game**, then choose your `.iso`. If your
    Mac does not have Apple's Command Line Tools yet, macOS asks to install
    them (one click); the app waits and goes on by itself.

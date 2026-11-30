@@ -3,9 +3,11 @@
 # nothing from the game is in the bundles (launcher/scripts/check_bundle.py)
 # and uploads the .app (zipped), the .dmg and the Windows installers (NSIS
 # .exe, .msi) as artifacts. On a v* tag (or a manual run on one) it also
-# attaches them to that GitHub release. The launcher carries no part of the
-# port: it runs the builds the player made from their own disc
-# (tools/rebuild.sh). The bundles are not code-signed.
+# attaches the macOS ones to that GitHub release (releases are macOS only).
+# The launcher carries no part of the port: it runs the builds the player
+# made from their own disc
+# (tools/rebuild.sh). The macOS bundle is ad-hoc signed (no Developer ID,
+# not notarized).
 #
 # App updates (launcher/README.md "App updates"): with the repository secrets
 # TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD the macOS
@@ -85,6 +87,11 @@ jobs:
       - name: Check the bundles
         run: |
           set -e
+          # The whole bundle ad-hoc signed (tauri.conf.json signingIdentity
+          # "-"): a linker-signed executable alone, as before 0.4.8, fails
+          # "code has no resources but signature indicates they must be
+          # present", and macOS 27 refuses such a download as damaged.
+          codesign --verify --deep --strict --verbose=2 src-tauri/target/release/bundle/macos/*.app
           python3 scripts/check_bundle.py src-tauri/target/release/bundle/macos/*.app src-tauri/target/release/bundle/dmg/*.dmg
           # the updater bundle is the same .app, packed
           shopt -s nullglob
@@ -156,7 +163,9 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [macos-arm64, windows-x64]
+    # macOS only: the Windows job still builds on every push, as a check, but
+    # its installers are not attached to releases.
+    needs: [macos-arm64]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -178,8 +187,6 @@ jobs:
           mkdir out
           cp dist/resistance-launcher-macos-arm64/resistance-launcher_aarch64.app.zip "out/resistance-launcher_${v}_macos_aarch64.app.zip"
           cp dist/resistance-launcher-macos-arm64/dmg/*.dmg "out/resistance-launcher_${v}_macos_aarch64.dmg"
-          cp dist/resistance-launcher-windows-x64/nsis/*.exe "out/resistance-launcher_${v}_windows_x64-setup-PREVIEW.exe"
-          cp dist/resistance-launcher-windows-x64/msi/*.msi "out/resistance-launcher_${v}_windows_x64-PREVIEW.msi"
           # the updater bundle (only built with the updater key)
           shopt -s nullglob
           for tgz in dist/resistance-launcher-macos-arm64/macos/*.app.tar.gz; do
@@ -206,7 +213,7 @@ jobs:
         run: |
           set -e
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --verify-tag --prerelease --title "Resistance Recomp $TAG" --notes "Launcher builds for $TAG (macOS Apple silicon; Windows x64 preview, untested). Installed launchers (macOS) update themselves from here: Advanced > Updates > Download and install."
+            gh release create "$TAG" --verify-tag --prerelease --title "Resistance Recomp $TAG" --notes "Launcher builds for $TAG (macOS Apple silicon). Installed launchers (macOS) update themselves from here: Advanced > Updates > Download and install."
           fi
           gh release upload "$TAG" out/* --clobber
 

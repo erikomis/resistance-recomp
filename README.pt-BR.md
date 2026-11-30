@@ -86,10 +86,11 @@ Você precisa de um Mac com Apple silicon, do seu próprio disco do
 
 1. Baixe o `.dmg` na
    [página de releases](https://github.com/erikomis/resistance-recomp/releases)
-   (todos os releases até agora são pré-releases) e arraste o app para
-   Aplicativos. Ele não é notarizado: na primeira vez, clique com o botão
-   direito > Abrir (ou Ajustes do Sistema > Privacidade e Segurança > Abrir
-   Assim Mesmo).
+   e arraste o app para Aplicativos. Ele não é notarizado: abra uma vez e
+   depois vá em Ajustes do Sistema > Privacidade e Segurança > **Abrir Assim
+   Mesmo** (no macOS 15 e depois, clicar com o botão direito > Abrir não
+   resolve mais). Os launchers antes da 0.4.8 tinham uma assinatura que o
+   macOS 27 chama de "danificada": use a 0.4.8 ou depois.
 2. Abra e aperte **Instalar o jogo**, depois escolha a sua `.iso`. Se o seu
    Mac ainda não tiver as Ferramentas de Linha de Comando da Apple, o macOS
    pede para instalá-las (um clique); o app espera e continua sozinho.
