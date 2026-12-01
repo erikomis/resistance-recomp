@@ -579,9 +579,14 @@ fn attached_images() -> Vec<(String, Vec<String>)> {
     out
 }
 
-fn image_of(mount: &Path) -> Option<String> {
-    let m = s(mount);
-    attached_images().into_iter().find(|(_, mps)| mps.iter().any(|p| *p == m)).map(|(i, _)| i)
+/// The image a disc folder is mounted from, and its mount point: the folder
+/// is the volume itself or a folder inside it.
+fn image_mount_of(disc: &Path) -> Option<(String, PathBuf)> {
+    attached_images().into_iter().find_map(|(i, mps)| mps.into_iter().map(PathBuf::from).find(|m| disc.starts_with(m)).map(|m| (i, m)))
+}
+
+fn image_of(disc: &Path) -> Option<String> {
+    image_mount_of(disc).map(|(i, _)| i)
 }
 
 /// The drive letter of a drive root ("E:\\" or "E:"), Windows.
@@ -665,12 +670,15 @@ fn attach_image(image: &Path) -> Result<PathBuf, String> {
     if !cfg!(target_os = "macos") {
         return Err("mounting a disc image is macOS and Windows only".into());
     }
-    // already attached: its mount point
+    // already attached (Finder, or an earlier run): its mount points. The
+    // image is matched by its real path too, so a symlinked or differently
+    // spelled path finds the same attachment.
     let img = s(image);
-    if let Some((_, mps)) = attached_images().into_iter().find(|(i, _)| *i == img) {
-        if let Some(r) = mps.iter().map(PathBuf::from).find_map(|p| disc_root_of(&p)) {
-            return Ok(r);
-        }
+    let real = fs::canonicalize(image).map(|p| s(&p)).unwrap_or_else(|_| img.clone());
+    let same = |i: &str| i == img || i == real || fs::canonicalize(i).is_ok_and(|p| s(&p) == real);
+    let attached_here = || -> Vec<String> { attached_images().into_iter().filter(|(i, _)| same(i)).flat_map(|(_, m)| m).collect() };
+    if let Some(r) = attached_here().iter().find_map(|p| disc_in_volume(Path::new(p))) {
+        return Ok(r);
     }
     let out = Command::new("/usr/bin/hdiutil")
         .args(["attach", "-readonly", "-plist"])
@@ -678,15 +686,75 @@ fn attach_image(image: &Path) -> Result<PathBuf, String> {
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("hdiutil: {e}"))?;
-    if !out.status.success() {
-        return Err(format!("hdiutil attach: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    let mut mps: Vec<String> = Vec::new();
+    if out.status.success() {
+        mps = plist_strings(&String::from_utf8_lossy(&out.stdout), "mount-point");
     }
-    let xml = String::from_utf8_lossy(&out.stdout);
-    plist_strings(&xml, "mount-point")
-        .into_iter()
-        .map(PathBuf::from)
-        .find_map(|p| disc_root_of(&p))
-        .ok_or_else(|| format!("{}: mounted, but it holds no PS3_GAME folder (not a PS3 disc image?)", image.display()))
+    // The volume can come up a moment after hdiutil returns, and an image
+    // that is attached already fails a second attach: its mount points come
+    // from `hdiutil info` then.
+    for n in 0..20 {
+        for p in attached_here() {
+            if !mps.contains(&p) {
+                mps.push(p);
+            }
+        }
+        if let Some(r) = mps.iter().find_map(|p| disc_in_volume(Path::new(p))) {
+            return Ok(r);
+        }
+        if !out.status.success() && mps.is_empty() {
+            return Err(format!("hdiutil attach: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        if n < 19 {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+    }
+    Err(format!("{}: mounted, but it holds no PS3_GAME folder (not a PS3 disc image?) [{}]", image.display(), describe_volumes(&mps)))
+}
+
+/// The disc in a mounted volume: its root, or a folder right inside it
+/// (an image made from a disc folder, "BCUS98107/PS3_GAME").
+fn disc_in_volume(volume: &Path) -> Option<PathBuf> {
+    disc_root_of(volume).or_else(|| {
+        let mut dirs: Vec<PathBuf> = fs::read_dir(volume).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        dirs.sort();
+        dirs.iter().find_map(|d| disc_root_of(d))
+    })
+}
+
+/// What the image's volumes hold, for the error a player reports: each mount
+/// point and its first entries, or why it could not be read.
+fn describe_volumes(mps: &[String]) -> String {
+    if mps.is_empty() {
+        return "macOS attached the image but mounted no volume from it".into();
+    }
+    mps.iter()
+        .map(|m| match fs::read_dir(m) {
+            Ok(rd) => {
+                let mut names: Vec<String> = rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+                names.sort();
+                let more = names.len().saturating_sub(8);
+                names.truncate(8);
+                let game = Path::new(m).join("PS3_GAME");
+                let inner = if game.is_dir() {
+                    match fs::read_dir(&game) {
+                        Ok(g) => {
+                            let mut v: Vec<String> = g.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+                            v.sort();
+                            v.truncate(6);
+                            format!("; PS3_GAME holds: {}", v.join(", "))
+                        }
+                        Err(e) => format!("; PS3_GAME unreadable: {e}"),
+                    }
+                } else {
+                    String::new()
+                };
+                format!("{m} holds: {}{}{inner}", names.join(", "), if more > 0 { format!(" (+{more})") } else { String::new() })
+            }
+            Err(e) => format!("{m} unreadable: {e}"),
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 #[derive(Serialize, Default)]
@@ -2313,10 +2381,11 @@ async fn eject_disc(state: State<'_, AppState>) -> Result<DiscInfo, String> {
             detach_windows(letter)?;
             return Ok(disc_info(&st));
         }
-        if !root.starts_with("/Volumes") || image_of(&root).is_none() {
-            return Err(format!("{}: not a mounted disc image", root.display()));
-        }
-        let out = Command::new("/usr/bin/hdiutil").arg("detach").arg(&root).stdin(Stdio::null()).output().map_err(|e| format!("hdiutil: {e}"))?;
+        let mount = match image_mount_of(&root) {
+            Some((_, m)) if root.starts_with("/Volumes") => m,
+            _ => return Err(format!("{}: not a mounted disc image", root.display())),
+        };
+        let out = Command::new("/usr/bin/hdiutil").arg("detach").arg(&mount).stdin(Stdio::null()).output().map_err(|e| format!("hdiutil: {e}"))?;
         if !out.status.success() {
             return Err(format!("hdiutil detach: {}", String::from_utf8_lossy(&out.stderr).trim()));
         }
@@ -3838,6 +3907,21 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn disc_in_volume_finds_the_root_or_a_folder_inside() {
+        let v = tmp("vol");
+        assert_eq!(disc_in_volume(&v), None);
+        assert_eq!(describe_volumes(&[]), "macOS attached the image but mounted no volume from it");
+        fs::create_dir_all(v.join("BCUS98107/PS3_GAME")).unwrap();
+        fs::write(v.join("BCUS98107/PS3_GAME/PARAM.SFO"), b"x").unwrap();
+        assert_eq!(disc_in_volume(&v), Some(v.join("BCUS98107")));
+        fs::create_dir_all(v.join("PS3_GAME")).unwrap();
+        assert_eq!(describe_volumes(&[s(&v)]), format!("{} holds: BCUS98107, PS3_GAME; PS3_GAME holds: ", s(&v)));
+        fs::write(v.join("PS3_GAME/PARAM.SFO"), b"x").unwrap();
+        assert_eq!(disc_in_volume(&v), Some(v.clone()));
+        let _ = fs::remove_dir_all(&v);
     }
 
     #[test]
