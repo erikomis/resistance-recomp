@@ -82,6 +82,11 @@ res_build_args() {
                     -DCMAKE_PREFIX_PATH="$RES_DEPS"
                     -DCMAKE_IGNORE_PREFIX_PATH="/opt/homebrew;/usr/local;/opt/local"
                     -DCMAKE_MAKE_PROGRAM="$RES_DEPS/bin/ninja")
+        # The build's Python scripts need 3.10+. CMake's FindPython3 looks
+        # in frameworks before PATH, and on a Mac with only the Command Line
+        # Tools that finds their Python3.framework, 3.9: the HLE NID table
+        # step then fails on `int | None`. Name the folder's Python instead.
+        [ -x "$RES_DEPS/bin/python3.12" ] && BUILD_ARGS+=(-DPython3_EXECUTABLE="$RES_DEPS/bin/python3.12")
         export PKG_CONFIG_LIBDIR=$RES_DEPS/lib/pkgconfig
     else
         BUILD_ARGS=(-DPS3RECOMP_FFMPEG_INCLUDE_DIR="$(res_brew_prefix)/include")
