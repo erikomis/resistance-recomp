@@ -634,7 +634,7 @@ fn prepare_with(out: &Out, game: Option<&Path>) -> Result<(), Fail> {
     }
 
     // the install itself: tools/install.sh, as the window's "Install the game"
-    let InstallJob { mut cmd, at, first, log } = install_job().map_err(|e| match e {
+    let InstallJob { mut cmd, at, first, log } = install_job(false).map_err(|e| match e {
         InstallError::Clt => Fail::new(Exit::NeedsTools, "Apple's Command Line Tools are not installed"),
         InstallError::NoDisc => Fail::new(Exit::GameCopy, "the disc is not mounted"),
         InstallError::Other(m) => Fail::new(Exit::Build, m),

@@ -3043,8 +3043,11 @@ fn cancel_rebuild(state: State<'_, AppState>) {
 /// then tools/install.sh (deps, toolkit, venv, decrypt, analyse, lift, spu,
 /// build), which skips what an earlier run finished. A checkout from before
 /// tools/install.sh gets tools/bootstrap_deps.sh (when it has it) and the
-/// full rebuild.
-fn install_script(root: Option<&Path>, src: &Path, url: &str, tag: &str) -> String {
+/// full rebuild. `pull`: the checkout is the install's own (the clone in
+/// `src`), so it is brought up to date first with `git pull --ff-only`; when
+/// that fails (offline, or the checkout went its own way) the install goes on
+/// with the sources already there.
+fn install_script(root: Option<&Path>, src: &Path, url: &str, tag: &str, pull: bool) -> String {
     let mut sc = String::from("set -e\n");
     let dir = match root {
         Some(r) => s(r),
@@ -3068,10 +3071,18 @@ fn install_script(root: Option<&Path>, src: &Path, url: &str, tag: &str) -> Stri
         }
     };
     sc.push_str(&format!("cd {}\n", shell_quote(&dir)));
+    if pull {
+        sc.push_str("echo '==> sources (bringing the port up to date)'\n");
+        sc.push_str("git pull --ff-only || echo '  could not update the sources: installing from the ones already here'\n");
+    }
     let r = Path::new(&dir);
     if r.join("tools/install.sh").is_file() {
         sc.push_str("exec tools/install.sh\n");
     } else {
+        if pull {
+            // the pull may have brought tools/install.sh
+            sc.push_str("[ -f tools/install.sh ] && exec tools/install.sh\n");
+        }
         sc.push_str(rebuild_script(&[], r.join("tools/bootstrap_deps.sh").is_file()).trim_start_matches("set -e\n"));
     }
     sc
@@ -3114,8 +3125,10 @@ pub(crate) struct InstallJob {
 /// window's button and the headless `--prepare`: the Command Line Tools, the
 /// port folder (a hand-set one that cannot be rebuilt gives way to the
 /// install's own sources), the disc (the remembered image attached when it
-/// is not mounted), and the script (see install_script).
-pub(crate) fn install_job() -> Result<InstallJob, InstallError> {
+/// is not mounted), and the script (see install_script). `pull`: bring the
+/// install's own sources up to date first (the window's button; `--prepare`
+/// pulls them itself before this).
+pub(crate) fn install_job(pull: bool) -> Result<InstallJob, InstallError> {
     if !cfg!(target_os = "macos") {
         return Err(InstallError::Other("the one-click install is for macOS; use Advanced > Install / rebuild".into()));
     }
@@ -3142,7 +3155,14 @@ pub(crate) fn install_job() -> Result<InstallJob, InstallError> {
     }
     let data = data_root();
     fs::create_dir_all(&data).map_err(|e| InstallError::Other(format!("{}: {e}", data.display())))?;
-    let script = install_script(root.as_deref(), &src_dir(), &sources_url(), &format!("v{}", env!("CARGO_PKG_VERSION")));
+    // only the install's own clone: a checkout of the player's own, like a
+    // developer's, is left as it is
+    let own = src_dir();
+    let pull = pull
+        && root.as_deref().is_some_and(|r| {
+            r.join(".git").exists() && r.canonicalize().ok().zip(own.canonicalize().ok()).is_some_and(|(a, b)| a == b)
+        });
+    let script = install_script(root.as_deref(), &own, &sources_url(), &format!("v{}", env!("CARGO_PKG_VERSION")), pull);
     let mut cmd = Command::new("/usr/bin/nice");
     cmd.args(["-n", "10", "/bin/zsh", "-c", &script])
         .current_dir(&data)
@@ -3196,7 +3216,7 @@ fn start_install(app: AppHandle, state: State<'_, AppState>) -> Result<String, S
         Ok(None) => return Err("an install is already running outside this window (RecompLauncher's setup?): wait for it to finish".into()),
         Err(_) => None,
     };
-    let InstallJob { mut cmd, at, first, log } = install_job().map_err(InstallError::window)?;
+    let InstallJob { mut cmd, at, first, log } = install_job(true).map_err(InstallError::window)?;
     own_process_group(&mut cmd);
     let child = cmd.spawn().map_err(|e| format!("zsh: {e}"))?;
     *slot = Some(child.id());
@@ -4475,7 +4495,7 @@ mod tests {
         let t = tmp("install-script");
         // no checkout: clone into src at the tag, then tools/install.sh
         let src = t.join("Application Support/src");
-        let sc = install_script(None, &src, "https://example.org/r.git", "v1.2.3");
+        let sc = install_script(None, &src, "https://example.org/r.git", "v1.2.3", false);
         assert!(sc.contains("==> sources"));
         assert!(sc.contains(&format!("SRC='{}'\n", src.display())));
         assert!(sc.contains("git clone --quiet https://example.org/r.git \"$SRC.partial\""));
@@ -4485,14 +4505,26 @@ mod tests {
         let repo = t.join("repo");
         fs::create_dir_all(repo.join("tools")).unwrap();
         fs::write(repo.join("tools/rebuild.sh"), "").unwrap();
-        let old = install_script(Some(&repo), &src, "u", "v1");
+        let old = install_script(Some(&repo), &src, "u", "v1", false);
         assert!(!old.contains("==> sources") && old.contains("exec tools/rebuild.sh decrypt analyse lift spu build"));
         assert!(!old.contains("bootstrap_deps"));
         fs::write(repo.join("tools/bootstrap_deps.sh"), "").unwrap();
-        assert!(install_script(Some(&repo), &src, "u", "v1").contains("tools/bootstrap_deps.sh\n"));
+        assert!(install_script(Some(&repo), &src, "u", "v1", false).contains("tools/bootstrap_deps.sh\n"));
+        // the install's own clone: pulled first; an old one may get install.sh from the pull
+        let pulled = install_script(Some(&repo), &src, "u", "v1", true);
+        assert!(pulled.contains("==> sources (bringing the port up to date)'\ngit pull --ff-only || echo"));
+        assert!(pulled.contains("[ -f tools/install.sh ] && exec tools/install.sh\n"));
         fs::write(repo.join("tools/install.sh"), "").unwrap();
-        let new = install_script(Some(&repo), &src, "u", "v1");
+        let new = install_script(Some(&repo), &src, "u", "v1", false);
         assert_eq!(new, format!("set -e\ncd {}\nexec tools/install.sh\n", shell_quote(&s(&repo))));
+        let new = install_script(Some(&repo), &src, "u", "v1", true);
+        assert_eq!(
+            new,
+            format!(
+                "set -e\ncd {}\necho '==> sources (bringing the port up to date)'\ngit pull --ff-only || echo '  could not update the sources: installing from the ones already here'\nexec tools/install.sh\n",
+                shell_quote(&s(&repo))
+            )
+        );
         let _ = fs::remove_dir_all(&t);
     }
 
