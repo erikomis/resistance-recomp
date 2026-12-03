@@ -88,7 +88,9 @@ if(EXISTS "${RECOMP_DIR}/ppu_hle_nids.cpp")
     set(HLE_NID_TABLE "${RECOMP_DIR}/ppu_hle_nids.cpp")
     message(STATUS "HLE NID table:   ${HLE_NID_TABLE}")
 else()
-    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    # tools/nid_database.py needs 3.10 (`int | None`); without a minimum, CMake
+    # takes the Command Line Tools' Python3.framework 3.9 before PATH.
+    find_package(Python3 3.10 COMPONENTS Interpreter REQUIRED)
     set(HLE_NID_TABLE "${CMAKE_CURRENT_BINARY_DIR}/ppu_hle_nids.cpp")
     # The generator discovers handlers from library definitions. Rebuild when
     # an existing module changes, and reconfigure when a new module is added.
