@@ -7,7 +7,9 @@ campaign from the v1.7 update) port to macOS/arm64 and what comes next.
 Same layout as the inFAMOUS 2 roadmap.
 `[x]` = done and verified; `[ ]` = to do; "(in progress)" = being worked on.
 
-## Status at a glance (2026-12-03)
+## Status at a glance (2026-12-05)
+
+- **Played into Somerset (2026-12-05):** by hand with a DualSense, on from Cheshire's "Angel" through Somerset's "Search and Rescue" and "Common Ground" into "A Disturbing Discovery" (internal resolution 2x, 60 fps option off). Averaged while the window was showing: 55 fps in "Search and Rescue", 57 in "Common Ground" and in the start of "A Disturbing Discovery"; no hang, no SPU timeouts, and the game ran on for 35 minutes with its window hidden. Seen from a distance, some clumps of Somerset's tall grass draw as opaque cards (the texture's background colour around the blades); up close they look right. `RSX_AA_LOG=1` shows the game never turns alpha-to-coverage on, and reading the alpha-test compare codes another way changed nothing in play, so neither is the cause; a capture of the frame is next.
 
 - **Small passes get small depth targets (2026-12-03):** the draw engine gave every depth target at least the canvas size (1280x720), even for the hundreds of 16–704 px passes Resistance draws; with 512 of them the depth targets alone held about 2.5 GB of GPU memory and their table evicted thousands of times a minute. A pass under half the canvas both ways now gets a depth target of its own size, and a later larger pass grows it as before (`PS3RECOMP_ENG_ZETA_FIT=0` goes back). Measured headless in levels 20, 41 and 52: GPU objects 2.3–2.7 GB → 0.2–0.7 GB, the game's memory 1.3–2.2 GB lower, the same frames, 52.5 → 58 fps where the scene matched.
 
@@ -63,9 +65,9 @@ Same layout as the inFAMOUS 2 roadmap.
 - **Toolkit:** 18 fixes from upstream ps3recomp pull requests and the inFAMOUS 2 work (see CREDITS); a regression run with all of them renders with no errors, respawn OK.
 - **Released:** v0.1.0 and v0.2.0 (2026-10-23), v0.2.1 (2026-10-24) and v0.2.2 (2026-10-29), pre-releases: the macOS launcher and a Windows preview; v0.2.2 carries the Grimsby, Location Select and `RES_LEVEL` changes.
 - **Giving back (2026-10-24):** five more upstream pull requests: scissored clears (#560), the polygon offset (#562), invariant positions (#563), `cellSysconfOpen`/`Abort` (#564), the pad sensor mode (#565) (see [Giving back](#giving-back)).
-- **In progress:** playing on from Cheshire ("Secrets"; "Angel" and Somerset next) to the end of the campaign; the Resistance 2 draw-engine speed-ups for the heavy scenes; the flickering grass.
+- **In progress:** playing on from Somerset ("A Disturbing Discovery"; Bristol next) to the end of the campaign; the Resistance 2 draw-engine speed-ups for the heavy scenes; the flickering grass; Somerset's tall grass drawn as opaque cards.
 - **Open:** dark speckles on the foliage (it looks like the game's own content, grainy leaf alpha; not yet compared with RPCS3); an eye glitch on a character that has not been reproduced (it needs a repro); the menu music's varying centre/LFE (fixed in code 2026-11-06, the speaker-layout race; to check by ear); the menus stay 01.00 (the v1.7 EBOOT exists only as NPDRM); keyboard, mouse, rumble and the new graphics settings not yet played with; a physical controller with the launcher; Windows untested (the game, and the new audio mixer), no Linux.
-- **Next:** the rest of the campaign by hand (Cheshire's "Angel" to the Chimeran Tower, the vehicles and bosses); 60 fps in the three heaviest levels ("The Cathedral", "No Way Out", "Ice and Iron": 47, 44 and 56 fps uncapped since the Resistance 2 work); the rare hang where the SPU job manager stops (the hang report catches it); the snow lighting in "Ice and Iron" against RPCS3; a play test of the shadow-pool fix in the scene where the rectangles showed; a repro of the eye glitch; compare the foliage with RPCS3; a play session with keyboard and mouse, rumble and the new graphics settings; a physical controller with the launcher; Windows.
+- **Next:** the rest of the campaign by hand (Bristol to the Chimeran Tower, the vehicles and bosses); 60 fps in the three heaviest levels ("The Cathedral", "No Way Out", "Ice and Iron": 47, 44 and 56 fps uncapped since the Resistance 2 work); the rare hang where the SPU job manager stops (the hang report catches it); the snow lighting in "Ice and Iron" against RPCS3; a play test of the shadow-pool fix in the scene where the rectangles showed; a repro of the eye glitch; compare the foliage with RPCS3; a play session with keyboard and mouse, rumble and the new graphics settings; a physical controller with the launcher; Windows.
 
 ## Level sweep (2026-11-14)
 
@@ -445,6 +447,7 @@ What got it this far:
 - [x] York, Grimsby and Manchester into "The Cathedral" by hand, on v1.7, at about 29–33 fps (2026-10-29).
 - [x] The rest of Manchester and Nottingham into "Viper's Nest" by hand, about 30 fps (2026-11-10); "Outgunned" has a heavy fight at 13–15 fps.
 - [x] On through Cheshire's "No Way Out" into "Secrets" by hand, 43–54 fps on average with the draw-engine work (2026-11-11); no hang.
+- [x] On through Cheshire's "Angel" and Somerset's "Search and Rescue" and "Common Ground" into "A Disturbing Discovery" by hand, 55–57 fps on average (2026-12-05); no hang.
 - [ ] **In progress:** play the whole campaign and write down what breaks: every chapter, the vehicles, the bosses, every weapon's alt-fire.
 - [x] A sweep of every campaign level: all 30 load to gameplay with no errors (2026-10-25; [Level sweep](#level-sweep-2026-10-25)).
 - [x] Load any level directly: `RES_LEVEL=<n>` (2026-10-25).
@@ -461,6 +464,7 @@ What got it this far:
 - [x] The polygon offset (character shadow maps, terrain decals, projected shadows; `PS3RECOMP_ENG_POLY_OFFSET=0` off) and an invariant vertex position (the foliage's depth pre-pass and `EQUAL` colour pass; `PS3RECOMP_MSL_INVARIANT=0` off) (2026-10-24).
 - [x] The grass layer on the ground and rocks: the alpha test compares the alpha the colour buffer stores, 8-bit (2026-11-06, from the Resistance PC port).
 - [ ] Dark speckles in the trees: to re-check after the alpha-test fix.
+- [ ] Somerset's tall grass drawn as opaque cards from a distance (2026-12-05): not alpha-to-coverage, not the alpha-test compare codes; a frame capture next.
 - [ ] An eye glitch on a character, reported but not reproduced: it needs a repro.
 
 ### Performance

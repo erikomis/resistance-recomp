@@ -10,9 +10,9 @@ code is translated to C/C++ and compiled into native executables, with
 graphics on Metal. It is not an emulator.
 
 **It is playable.** The campaign has been played with a controller from York
-through Grimsby, Manchester and Nottingham into Cheshire ("Secrets"), at
-about 30 fps at first and 43–54 fps since the draw-engine speed-ups, and
-every one of its 30 levels loads to gameplay.
+through Grimsby, Manchester, Nottingham and Cheshire into Somerset
+("A Disturbing Discovery"), at about 30 fps at first and 43–57 fps since
+the draw-engine speed-ups, and every one of its 30 levels loads to gameplay.
 Get the app from the
 [releases page](https://github.com/erikomis/resistance-recomp/releases): you
 pick your disc image and it builds the game from it ([how](#download-and-play)).
@@ -34,8 +34,8 @@ author's [inFAMOUS 2 port](https://github.com/erikomis/infamous2-recomp). See
 
 > [!WARNING]
 > **Alpha, not played to the end yet.** The campaign has been played into
-> Cheshire ("Secrets"); past that (Somerset onwards), the levels load but
-> nobody has played them by hand.
+> Somerset ("A Disturbing Discovery"); past that (Bristol onwards), the
+> levels load but nobody has played them by hand.
 > Apple-silicon macOS only. A controller is the tested way to play. What is
 > missing is in [ROADMAP.md](ROADMAP.md).
 
@@ -57,8 +57,8 @@ updated when the project status, supported game version or target platforms chan
 | | |
 | --- | --- |
 | Boot, legal screens, first-run install, title screen, menus | ✅ |
-| Campaign: York, Grimsby, Manchester, Nottingham and Cheshire, played with a DualSense | ✅ first person, HUD, enemies, dying and respawning, Save & Quit and Continue (into "Secrets", 2026-11-11) |
-| The rest of the campaign (Cheshire's "Angel" to the Chimeran Tower) | 🧪 every level loads to gameplay with no errors; not played by hand yet |
+| Campaign: York, Grimsby, Manchester, Nottingham, Cheshire and Somerset, played with a DualSense | ✅ first person, HUD, enemies, dying and respawning, Save & Quit and Continue (into "A Disturbing Discovery", 2026-12-05) |
+| The rest of the campaign (Bristol to the Chimeran Tower) | 🧪 every level loads to gameplay with no errors; not played by hand yet |
 | Performance | ✅ about 30 fps in play, the game's target; ✅ the heavy fight in "Outgunned" went from 23–29 to about 40 fps headless (2026-11-11, the Resistance 2 port's draw-engine work), to confirm in play; 🧪 an optional 60 fps patch (~88 fps in York; the three heaviest levels now run at 44–56 fps uncapped, 2026-11-11) |
 | Movies, music and sound (AC3 5.1, mixed to your output) | ✅ |
 | Graphics | ✅ the world's colours, shadows, fog, water and the grass layer; ⚠️ dark speckles in some trees still to re-check |
@@ -208,6 +208,11 @@ light bar and gyro aim; an Xbox controller gets the vibration.
   still in use, which loses what the GPU drew in them. It now has 512 slots
   (it had 64, then 128; `PS3RECOMP_ENG_SURFACE_SLOTS` changes it). Still to
   confirm in play that the grass stays.
+- **Tall grass drawn as solid cards** in Somerset (2026-12-05): seen from a
+  distance, some clumps of the tall grass show as opaque rectangles (the
+  texture's background colour around the blades); up close they look right.
+  Being looked into: it is not alpha-to-coverage (the game never turns it on)
+  and not the alpha-test comparison; the next step is a capture of the frame.
 - **Heavy levels:** "The Cathedral", "No Way Out" and "Ice and Iron" are the
   slowest. With the Resistance 2 draw-engine work they went from about 25 fps
   uncapped to 47, 44 and 56 (headless, 2026-11-11): 30 fps with room to
@@ -235,8 +240,8 @@ light bar and gyro aim; an Xbox controller gets the vibration.
 
 What is being worked on now (details in [ROADMAP.md](ROADMAP.md)):
 
-- **Playing the whole campaign:** played into Cheshire ("Secrets"); next
-  are "Angel" and Somerset.
+- **Playing the whole campaign:** played into Somerset ("A Disturbing
+  Discovery"); next is Bristol.
 - **Speed in the heavy scenes:** the Resistance 2 port's draw-engine work is
   in (about +40% in "Outgunned"); what limits now is the CPU decoding the
   command stream and preparing draws on the RSX thread.

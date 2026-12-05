@@ -7,7 +7,9 @@ campanha da atualização v1.7) para macOS/arm64 e o que vem a seguir. Mesmo
 formato do roadmap do inFAMOUS 2.
 `[x]` = feito e verificado; `[ ]` = a fazer; "(em andamento)" = sendo feito.
 
-## Resumo (2026-12-03)
+## Resumo (2026-12-05)
+
+- **Jogado até Somerset (2026-12-05):** na mão com um DualSense, seguindo de "Angel", em Cheshire, por "Search and Rescue" e "Common Ground", em Somerset, até "A Disturbing Discovery" (resolução interna 2x, opção de 60 fps desligada). Em média, com a janela à vista: 55 fps em "Search and Rescue", 57 em "Common Ground" e no começo de "A Disturbing Discovery"; nenhum travamento, nenhum timeout das SPUs, e o jogo seguiu rodando 35 minutos com a janela escondida. Vistos de longe, alguns tufos da grama alta de Somerset são desenhados como cartões opacos (a cor de fundo da textura em volta das folhas); de perto ficam certos. O `RSX_AA_LOG=1` mostra que o jogo nunca liga o alpha-to-coverage, e ler os códigos de comparação do alpha test de outro jeito não mudou nada jogando, então nenhum dos dois é a causa; o próximo passo é capturar o quadro.
 
 - **Passes pequenos ganham alvos de profundidade pequenos (2026-12-03):** o motor de desenho dava a todo alvo de profundidade pelo menos o tamanho da tela (1280x720), mesmo para as centenas de passes de 16–704 px que Resistance desenha; com 512 deles, só os alvos de profundidade ocupavam cerca de 2,5 GB de memória da GPU, e a tabela deles despejava milhares de vezes por minuto. Um pass com menos da metade da tela nos dois sentidos agora ganha um alvo do próprio tamanho, e um pass maior depois o aumenta como antes (`PS3RECOMP_ENG_ZETA_FIT=0` volta ao antigo). Medido sem janela nas fases 20, 41 e 52: objetos da GPU de 2,3–2,7 GB para 0,2–0,7 GB, o jogo com 1,3–2,2 GB a menos de memória, os mesmos quadros, 52,5 → 58 fps onde a cena era a mesma.
 
@@ -63,9 +65,9 @@ formato do roadmap do inFAMOUS 2.
 - **Toolkit:** 18 correções de pull requests do ps3recomp upstream e do trabalho no inFAMOUS 2 (veja CREDITS); um run de regressão com todas elas renderiza sem erros, renascer OK.
 - **Lançado:** v0.1.0 e v0.2.0 (2026-10-23), v0.2.1 (2026-10-24) e v0.2.2 (2026-10-29), pré-releases: o launcher para macOS e uma prévia para Windows; a v0.2.2 traz as mudanças de Grimsby, do Location Select e do `RES_LEVEL`.
 - **Retribuindo (2026-10-24):** mais cinco pull requests no upstream: limpezas com scissor (#560), o polygon offset (#562), posições invariantes (#563), `cellSysconfOpen`/`Abort` (#564), o modo de sensor do controle (#565) (veja [Retribuindo](#retribuindo)).
-- **Em andamento:** seguir jogando de Cheshire ("Secrets"; as próximas são "Angel" e Somerset) até o fim da campanha; as otimizações do engine de desenho do Resistance 2 para as cenas pesadas; a grama que pisca.
+- **Em andamento:** seguir jogando de Somerset ("A Disturbing Discovery"; a próxima é Bristol) até o fim da campanha; as otimizações do engine de desenho do Resistance 2 para as cenas pesadas; a grama que pisca; a grama alta de Somerset desenhada como cartões opacos.
 - **Em aberto:** pontos escuros na vegetação (parece ser o conteúdo do próprio jogo, o alpha granulado das folhas; ainda não comparado com o RPCS3); um defeito nos olhos de um personagem que não foi reproduzido (precisa de um jeito de reproduzir); o centro/LFE variando na música do menu (corrigido no código em 2026-11-06, a corrida no layout das caixas de som; falta conferir de ouvido); os menus continuam os da 01.00 (o EBOOT da v1.7 só existe em NPDRM); teclado, mouse, vibração e os novos ajustes de gráficos ainda não foram usados jogando; um controle físico com o launcher; Windows não testado (o jogo, e o novo mixer de áudio), sem Linux.
-- **Próximo:** o resto da campanha na mão (de "Angel", em Cheshire, à Chimeran Tower, os veículos e os chefes); 60 fps nas três fases mais pesadas ("The Cathedral", "No Way Out", "Ice and Iron": 47, 44 e 56 fps sem limite desde o trabalho do Resistance 2); o travamento raro em que o job manager das SPUs para (o relatório de travamento pega); a iluminação da neve em "Ice and Iron" comparada com o RPCS3; um teste jogando da correção do pool de shadow maps na cena onde os retângulos apareciam; reproduzir o defeito nos olhos; comparar a vegetação com o RPCS3; uma sessão de jogo com teclado e mouse, vibração e os novos ajustes de gráficos; um controle físico com o launcher; Windows.
+- **Próximo:** o resto da campanha na mão (de Bristol à Chimeran Tower, os veículos e os chefes); 60 fps nas três fases mais pesadas ("The Cathedral", "No Way Out", "Ice and Iron": 47, 44 e 56 fps sem limite desde o trabalho do Resistance 2); o travamento raro em que o job manager das SPUs para (o relatório de travamento pega); a iluminação da neve em "Ice and Iron" comparada com o RPCS3; um teste jogando da correção do pool de shadow maps na cena onde os retângulos apareciam; reproduzir o defeito nos olhos; comparar a vegetação com o RPCS3; uma sessão de jogo com teclado e mouse, vibração e os novos ajustes de gráficos; um controle físico com o launcher; Windows.
 
 ## Varredura das fases (2026-11-14)
 
@@ -463,6 +465,7 @@ O que trouxe até aqui:
 - [x] York, Grimsby e Manchester até "The Cathedral" na mão, na v1.7, a uns 29–33 fps (2026-10-29).
 - [x] O resto de Manchester e Nottingham até "Viper's Nest" na mão, a uns 30 fps (2026-11-10); "Outgunned" tem um combate pesado a 13–15 fps.
 - [x] Seguindo por "No Way Out" até "Secrets", em Cheshire, na mão, 43–54 fps em média com o trabalho do engine de desenho (2026-11-11); nenhum travamento.
+- [x] Seguindo por "Angel", em Cheshire, e por "Search and Rescue" e "Common Ground", em Somerset, até "A Disturbing Discovery", na mão, 55–57 fps em média (2026-12-05); nenhum travamento.
 - [ ] **Em andamento:** zerar a campanha anotando o que quebra: todos os capítulos, os veículos, os chefes, o tiro alternativo de cada arma.
 - [x] Uma varredura de todas as fases da campanha: as 30 carregam até o gameplay sem erros (2026-10-25; [Varredura das fases](#varredura-das-fases-2026-10-25)).
 - [x] Carregar qualquer fase direto: `RES_LEVEL=<n>` (2026-10-25).
@@ -479,6 +482,7 @@ O que trouxe até aqui:
 - [x] O polygon offset (shadow maps dos personagens, decalques do terreno, sombras projetadas; `PS3RECOMP_ENG_POLY_OFFSET=0` desliga) e uma posição de vértice invariante (a pré-passada de profundidade da vegetação e a passada de cor com `EQUAL`; `PS3RECOMP_MSL_INVARIANT=0` desliga) (2026-10-24).
 - [x] A camada de grama no chão e nas pedras: o alpha test compara o alpha que o buffer de cor guarda, em 8 bits (2026-11-06, vindo do port para PC do Resistance).
 - [ ] Pontos escuros nas árvores: conferir de novo depois da correção do alpha test.
+- [ ] A grama alta de Somerset desenhada como cartões opacos vista de longe (2026-12-05): não é o alpha-to-coverage nem os códigos de comparação do alpha test; o próximo passo é capturar o quadro.
 - [ ] Um defeito nos olhos de um personagem, relatado mas não reproduzido: precisa de um jeito de reproduzir.
 
 ### Desempenho

@@ -10,9 +10,9 @@ jogo é traduzido para C/C++ e compilado como executáveis nativos, com
 gráficos em Metal. Não é um emulador.
 
 **Ele é jogável.** A campanha já foi jogada com controle de York, passando
-por Grimsby, Manchester e Nottingham, até Cheshire ("Secrets"), a uns 30 fps
-no começo e 43–54 fps depois das otimizações do engine de desenho, e todas
-as 30 fases dela carregam até o gameplay.
+por Grimsby, Manchester, Nottingham e Cheshire, até Somerset ("A Disturbing
+Discovery"), a uns 30 fps no começo e 43–57 fps depois das otimizações do
+engine de desenho, e todas as 30 fases dela carregam até o gameplay.
 Baixe o app na
 [página de releases](https://github.com/erikomis/resistance-recomp/releases):
 você escolhe a imagem do seu disco e ele monta o jogo a partir dela
@@ -35,8 +35,8 @@ do mesmo autor. Veja [CREDITS.pt-BR.md](CREDITS.pt-BR.md).
 
 > [!WARNING]
 > **Alpha, ainda não jogado até o fim.** A campanha foi jogada até
-> Cheshire ("Secrets"); dali em diante (de Somerset em diante) as fases
-> carregam, mas ninguém as jogou na mão. Só macOS com
+> Somerset ("A Disturbing Discovery"); dali em diante (de Bristol em diante)
+> as fases carregam, mas ninguém as jogou na mão. Só macOS com
 > Apple silicon. O controle é o jeito testado de jogar. O que falta está no
 > [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md).
 
@@ -58,8 +58,8 @@ atualizado quando mudar o estado do projeto, a versão do jogo suportada ou as p
 | | |
 | --- | --- |
 | Boot, telas legais, instalação da primeira execução, tela de título, menus | ✅ |
-| Campanha: York, Grimsby, Manchester, Nottingham e Cheshire, jogados com um DualSense | ✅ primeira pessoa, HUD, inimigos, morrer e renascer, Salvar e Sair e Continuar (até "Secrets", 2026-11-11) |
-| O resto da campanha (de "Angel", em Cheshire, à Chimeran Tower) | 🧪 todas as fases carregam até o gameplay sem erros; ainda não jogadas na mão |
+| Campanha: York, Grimsby, Manchester, Nottingham, Cheshire e Somerset, jogados com um DualSense | ✅ primeira pessoa, HUD, inimigos, morrer e renascer, Salvar e Sair e Continuar (até "A Disturbing Discovery", 2026-12-05) |
+| O resto da campanha (de Bristol à Chimeran Tower) | 🧪 todas as fases carregam até o gameplay sem erros; ainda não jogadas na mão |
 | Desempenho | ✅ uns 30 fps jogando, a meta do jogo; ✅ o combate pesado em "Outgunned" foi de 23–29 para uns 40 fps sem janela (2026-11-11, o trabalho do engine de desenho do port do Resistance 2), falta confirmar jogando; 🧪 um patch opcional de 60 fps (~88 fps em York; as três fases mais pesadas agora rodam a 44–56 fps sem limite, 2026-11-11) |
 | Vídeos, música e som (AC3 5.1, mixado para a sua saída) | ✅ |
 | Gráficos | ✅ as cores do mundo, sombras, névoa, água e a camada de grama; ⚠️ os pontos escuros em algumas árvores ainda precisam ser conferidos |
@@ -215,6 +215,11 @@ mira por giroscópio; um controle Xbox tem a vibração.
   em uso, o que perde o que a GPU desenhou neles. Agora ela tem 512 vagas
   (tinha 64, depois 128; `PS3RECOMP_ENG_SURFACE_SLOTS` muda isso). Falta
   confirmar jogando que a grama fica.
+- **Grama alta desenhada como cartões sólidos** em Somerset (2026-12-05):
+  vistos de longe, alguns tufos da grama alta aparecem como retângulos opacos
+  (a cor de fundo da textura em volta das folhas); de perto ficam certos. Em
+  investigação: não é o alpha-to-coverage (o jogo nunca o liga) nem a
+  comparação do alpha test; o próximo passo é capturar o quadro.
 - **Fases pesadas:** "The Cathedral", "No Way Out" e "Ice and Iron" são as
   mais lentas. Com o trabalho do engine de desenho do Resistance 2 elas foram
   de uns 25 fps sem limite para 47, 44 e 56 (sem janela, 2026-11-11): 30 fps
@@ -244,8 +249,8 @@ mira por giroscópio; um controle Xbox tem a vibração.
 
 O que está sendo feito agora (detalhes no [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md)):
 
-- **Jogar a campanha inteira:** jogada até Cheshire ("Secrets"); as
-  próximas são "Angel" e Somerset.
+- **Jogar a campanha inteira:** jogada até Somerset ("A Disturbing
+  Discovery"); a próxima é Bristol.
 - **Velocidade nas cenas pesadas:** o trabalho do engine de desenho do
   Resistance 2 entrou (uns +40% em "Outgunned"); o que limita agora é a CPU
   decodificando os comandos e preparando os draws na thread do RSX.
