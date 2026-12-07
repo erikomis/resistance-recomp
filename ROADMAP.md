@@ -517,7 +517,7 @@ Done 2026-10-22: the campaign runs v1.7 (see "Current state").
 - [x] Keep the patch files out of the play folder (the 01.00 EBOOT cannot run with them): `tools/play.sh` and the launcher refuse to start.
 - [x] v1.7 menus: a non-NPDRM v1.7 `EBOOT.BIN` does exist: PS Rewired's update server hands it to disc owners (see Online step 3), and `tools/v17/regen_eboot_v17.sh` lifts and builds it (2026-11-11). Offline the app still starts the 01.00 menus for now; the menu 60 fps option has no v1.7 equivalent yet.
 - [x] A long session and an fps measurement on v1.7: York into Manchester by hand, 29–33 fps (2026-10-29).
-- [ ] Rumble on v1.7 (see Controls).
+- [x] Rumble on v1.7: felt on a DualSense in the v1.7 campaign (2026-11-11, see Controls).
 
 ### Rebuild
 
@@ -531,7 +531,7 @@ Done 2026-10-22: the campaign runs v1.7 (see "Current state").
 
 ### Graphics and resolution
 
-- [ ] Internal resolution above 720p (`PS3_RES_SCALE`, experimental), MetalFX (`PS3_UPSCALE=metalfx`), fullscreen/borderless (`PS3_WINDOW_MODE`, `PS3_DISPLAY`, `PS3_VSYNC`), SMAA and filters, texture packs: ported from the inFAMOUS 2 work (2026-10-23), tests pass, needs a play test.
+- [ ] Internal resolution above 720p (`PS3_RES_SCALE`, experimental), MetalFX (`PS3_UPSCALE=metalfx`), fullscreen/borderless (`PS3_WINDOW_MODE`, `PS3_DISPLAY`, `PS3_VSYNC`), SMAA and filters, texture packs: ported from the inFAMOUS 2 work (2026-10-23), tests pass. Played through Somerset (2026-12-05) at internal resolution 2x with MetalFX, fullscreen, vsync, SMAA, sharpening 0.6 and 16x anisotropic filtering, at 55–57 fps; borderless, a second display and texture packs not tried yet.
 - [x] Past 30 fps and a wider field of view (2026-10-23): the community's RPCS3 patches (Whatcookie, FlexBy, illusion, Score) carried over to the static recompilation. The data half is written after the ELF loads; the code half is lifted in both forms (`ppu_lifter.py --insn-patches`) and picked at run time, and each set applies only when 7–10 known words match the running ELF. `RES_UNLOCK_FPS=1`: ~56 fps in the campaign on an idle machine, 01.00 and v1.7, game speed normal in wall-clock time (the intro camera move takes 14.4–16.4 s at 33, 56 and 100 fps; walking ~6.3 units/s); `PS3_VBLANK_HZ=120` ~100 fps. `RES_MENU_60FPS=1`: menus 32 → 59 fps. `RES_FOV=<0.1..4>` (the game's 1.0; RPCS3's "Extended FOV" 0.7). The launcher's "60 fps" switch passes both fps patches. Since 2026-10-24 the unlock runs the vblank at 120 Hz: 88.5 fps in gameplay.
 
 ### App to install and play (launcher)
