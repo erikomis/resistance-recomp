@@ -67,7 +67,7 @@ atualizado quando mudar o estado do projeto, a versão do jogo suportada ou as p
 | Controle (DualSense, DualShock 4; Xbox One/Series pelo SDL), vibração, gatilhos adaptáveis do DualSense, atirar com R2 | ✅ DualSense e vibração; 🧪 gatilhos adaptáveis e Xbox ainda não testados com um controle físico |
 | Teclado e mouse (remapeáveis) | 🧪 mapeados, ainda não testados jogando |
 | Menu dentro do jogo (F1 / Cmd+, / L3+R3): imagem, áudio, controles, HUD de desempenho, Sair do jogo | 🧪 novo na v0.3.0, testado sem janela pelos menus e no gameplay; falta uma sessão com janela |
-| Tela dividida offline (cooperativo e versus) | ✅ |
+| Tela dividida offline (cooperativo e versus) | ✅ a campanha cooperativa começa e roda nas duas viewports (o vídeo de abertura travava antes da v0.4.7) |
 | Saves, Continuar a partir de um checkpoint | ✅ |
 | Atualização v1.7 do jogo na campanha | ✅ quando você tem os arquivos da atualização; os menus continuam na 01.00 |
 | O app: instalação com um clique a partir do seu disco, recompilação, jogar, ajustes, saves | ✅ |
@@ -302,6 +302,14 @@ aplicado pelo `tools/setup_toolkit.sh`. As que fizeram o jogo andar:
   Resistance 2: profundidade e blits copiados na GPU em vez de lidos de
   volta, mais uma correção nossa para os alvos de renderização pequenos que
   o jogo cria a cada quadro ("Outgunned" de 23–29 para uns 40 fps).
+- **Memória:** passes de renderização pequenos ganham alvos de profundidade
+  do próprio tamanho em vez do tamanho da tela: uns 2 GB a menos de memória
+  da GPU.
+- **O cooperativo parava depois do vídeo de abertura:** o decodificador de
+  vídeo segurava imagens depois de uma pausa (v0.4.7).
+- **Instalar num Mac novo:** o app assinado como um pacote inteiro para o
+  macOS 27, imagens de disco achadas quando o volume monta atrasado, a
+  compilação com Python 3.10 ou mais novo (launcher 0.4.8–0.4.10).
 - **Fechar a janela encerra o jogo, controles de Xbox:** uma saída limpa que
   espera um save em andamento; controles Xbox One/Series lidos como HID, não
   pelo MFi.

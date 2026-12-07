@@ -66,7 +66,7 @@ updated when the project status, supported game version or target platforms chan
 | Controller (DualSense, DualShock 4; Xbox One/Series through SDL), rumble, DualSense adaptive triggers, fire with R2 | ✅ DualSense and rumble; 🧪 adaptive triggers and Xbox not yet tried with a physical pad |
 | Keyboard and mouse (remappable) | 🧪 mapped, not play-tested |
 | In-game menu (F1 / Cmd+, / L3+R3): image, audio, controls, performance HUD, Quit game | 🧪 new in v0.3.0, checked headless through the menus and into gameplay; waiting for a windowed session |
-| Offline split-screen (co-op and versus) | ✅ |
+| Offline split-screen (co-op and versus) | ✅ the co-op campaign starts and plays in two viewports (its opening movie stalled before v0.4.7) |
 | Saves, Continue from a checkpoint | ✅ |
 | Game update v1.7 for the campaign | ✅ when you have the update's files; the menus stay 01.00 |
 | The app: one-click install from your disc, rebuild, play, settings, saves | ✅ |
@@ -290,6 +290,13 @@ applied by `tools/setup_toolkit.sh`. The ones that got the game going:
   on the GPU instead of read back, plus a fix of our own for the small
   render targets the game makes every frame ("Outgunned" 23–29 to about
   40 fps).
+- **Memory:** small render passes get depth targets of their own size
+  instead of the canvas's: about 2 GB less GPU memory.
+- **Co-op stopped after the opening movie:** the video decoder held
+  pictures back after a pause (v0.4.7).
+- **Installing on a new Mac:** the app signed as a whole bundle for
+  macOS 27, disc images found when the volume mounts late, the build on
+  Python 3.10 or newer (launcher 0.4.8–0.4.10).
 - **Closing the window ends the game, Xbox pads:** a clean quit that waits
   for a save in progress; Xbox One/Series pads read as HID pads, not through
   MFi.
