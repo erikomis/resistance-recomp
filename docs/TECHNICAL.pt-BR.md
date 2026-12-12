@@ -894,16 +894,53 @@ do join de threads abaixo.
   até 1024 texturas, 512 alvos de cor e 512 de profundidade, mais as views e
   snapshots deles; com 2048 uma sessão registrou "object table full" umas
   187.000 vezes e os draws perdiam texturas e alvos. Nenhuma vez desde então.
-- **Limpezas parciais** (`clear_color_rect`, `clear_depth_stencil_rect`, novas,
-  em teste): o RSX limpa só o que o scissor e o recorte da superfície deixam
-  passar. Sem essas operações o engine transformava a limpeza numa limpeza do
-  alvo inteiro, e o Resistance limpa parte de um alvo e continua desenhando no
-  resto (as emendas de meia tela, os clarões brancos, a profundidade perdida no
-  meio do quadro). Elas são gravadas com `vkCmdClearAttachments` dentro de um
-  render pass, com qualquer limpeza adiada pendente do alvo antes, para manter
-  a ordem do jogo; o retângulo é escalado para alvos com `PS3_RES_SCALE`.
-  Outras falhas de renderização (cintilação, geometria que oscila) ainda estão
-  em andamento, então esse arquivo vai mudar.
+- **Limpezas parciais** (`clear_color_rect`, `clear_depth_stencil_rect`,
+  novas): o RSX limpa só o que o scissor e o recorte da superfície deixam
+  passar; sem essas operações o engine transformava a limpeza numa limpeza do
+  alvo inteiro. Elas são gravadas com `vkCmdClearAttachments` dentro de um
+  render pass, depois de qualquer limpeza adiada pendente do alvo, e o
+  retângulo é escalado para alvos com `PS3_RES_SCALE` (`VK_RECT_CLEAR=0`
+  desliga). No aparelho o Resistance nunca limpou só parte de um alvo, então
+  elas não eram a causa das falhas; ficam porque o backend Metal as tem.
+- **Operações que o backend Metal tinha e o Vulkan não**: `copy_rect` (um quad
+  com amostragem de ponto, um pipeline por formato de destino),
+  `depth_snapshot_rgba8` (um alvo de profundidade lido como A8R8G8B8 pela GPU),
+  `color_snapshot_rect` (o Resistance amostra seus alvos de blur de 320x192 e
+  80x48 como o canto superior esquerdo de 320x180 e 80x45; ligados inteiros, o
+  bloom mostrava uma emenda) e o cache de vértices (`vbuf_create`,
+  `vbuf_release`, `draw_vbuf`: um pool host-coherent, `VK_VBUF_POOL_MB`, 256
+  por padrão; o engine deixava o cache desligado no Vulkan só porque faltavam
+  as operações; `PS3RECOMP_ENG_VCACHE=0` desliga).
+- **Samplers como o backend Metal os cria**: a tabela de samplers guardava 64
+  estados e, cheia, todo estado novo recebia um padrão NEAREST, REPEAT, nível
+  0 — texturas distantes em blocos e quads de pós-processamento repetindo as
+  bordas. Agora guarda 1024, e uma tabela cheia cai para linear com clamp e
+  uma linha no log. O `rsx_be_sampler_desc.border` era ignorado (sempre preto
+  transparente): a borda de um shadow map é profundidade 1.0, então tudo fora
+  do mapa ficava em sombra total, em retângulos de borda dura
+  (`VK_SAMPLER_BORDER=0` volta ao comportamento antigo). Um sampler sem filtro
+  de mip agora amostra o nível 0 com o filtro de minificação (maxLod 0.25), em
+  vez de ficar preso ao de magnificação.
+- **Fatores de blend constantes** (`0x8001`-`0x8004`): o engine do Resistance
+  não tem `set_blend_color`, então a constante do Vulkan ficava (0,0,0,0): um
+  passe pesado por CONSTANT sumia e um por ONE_MINUS_CONSTANT cobria o que
+  estava embaixo. Sem `RSX_BE_HAS_BLEND_COLOR` eles viram ONE, como no Metal.
+- **Um zeta menor que o alvo de cor** é anexado mesmo assim e o draw usa a área
+  menor, como no Metal; a profundidade de rascunho compartilhada usada antes só
+  era limpa quando crescia, então esses draws testavam contra a profundidade de
+  outro passe (`VK_ZETA_SHRINK=0` volta).
+- **Posição invariante** (`rsx_shader_spirv.cpp`): o `Position` do estágio de
+  vértice recebe a decoração `Invariant`, como o caminho MSL marca
+  `[[position, invariant]]`. A folhagem do Resistance grava profundidade com
+  um programa de vértice e cor com outro sob `DEPTH_FUNC EQUAL`; compilados
+  separados, as duas profundidades podem diferir no último bit e o passe EQUAL
+  deixa buracos (`PS3RECOMP_SPIRV_INVARIANT=0` desliga).
+- **Menos idas e voltas à GPU**: um alvo de cor ou de profundidade novo, e a
+  imagem de um snapshot de profundidade, são limpos dentro do lote de draws
+  aberto, em vez de uma submissão própria seguida de espera — 4 a 6 esperas por
+  quadro na Adreno (`VK_INIT_BATCH=0` volta). `VK_PRESENT_PROF=1` imprime, a
+  cada 120 quadros, as esperas por linha do código, os flushes do lote e o
+  tempo do quadro com a parte gasta esperando fences da GPU.
 - **Shaders do jogo na Adreno** (`rsx_shader_spirv.cpp`): HLSL → SPIR-V com o
   glslang no aparelho, e depois os passes de legalização e desempenho do
   SPIRV-Tools quando o build os tem (`PS3RECOMP_HAVE_SPIRV_OPT`;
@@ -949,8 +986,17 @@ do join de threads abaixo.
   reconhecido pelo próprio código do job manager para não tocar em nenhuma
   outra imagem de SPU. No tablet (8 núcleos para mais de 20 threads do host) o
   travamento veio em 2–3 minutos nas duas primeiras sessões; a correção vem
-  ligada por padrão no Android e está em verificação. No Mac continua
-  opcional.
+  ligada por padrão no Android e deixou o travamento mais raro, mas uma sessão
+  depois ainda travou do mesmo jeito; por isso agora ela registra `[wws]
+  descriptor cache dropped` (na primeira vez e depois a cada 2^20 pegas) para
+  provar que entra em ação lá. No Mac continua opcional.
+- **`runtime/spu/spu_helpers.h`**, `spu__rz_fix`: as lanes que o caminho
+  vetorial de float devolve (um operando com expoente 255, um resultado em
+  ±FLT_MAX) eram todas refeitas com a emulação exata por inteiros; no tablet
+  isso era metade do tempo do job do solver de física, com a thread principal
+  esperando por ele. Agora passam por `spu__fa_any`/`spu__fm_any`/
+  `spu__fma_any`, que usam o caminho em double onde ele é exato por construção
+  e o de inteiros no resto (`runtime/spu/tests/test_spu_float_neon.c` passa).
 
 ### Mudanças no port (`port/`)
 

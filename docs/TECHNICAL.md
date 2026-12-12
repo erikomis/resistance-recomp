@@ -860,15 +860,52 @@ the Mac build is unchanged except for the thread-join fix below.
   1024 textures, 512 colour and 512 depth targets plus their views and
   snapshots; at 2048 one run logged "object table full" about 187,000 times and
   draws lost textures and targets. None since.
-- **Partial clears** (`clear_color_rect`, `clear_depth_stencil_rect`, new,
-  being tested): RSX clears only what the scissor and surface clip let
-  through. Without these ops the engine turned such a clear into a whole-target
-  clear, and Resistance clears part of a target while keeping the rest (the
-  half-screen seams, white flashes, depth lost mid-frame). They are recorded
-  with `vkCmdClearAttachments` inside a render pass, with any pending deferred
-  clear of the target first so the guest's order is kept; the rectangle is
-  scaled for `PS3_RES_SCALE` targets. Other rendering glitches (flicker,
-  oscillating geometry) are still being worked on, so this file will change.
+- **Partial clears** (`clear_color_rect`, `clear_depth_stencil_rect`, new):
+  RSX clears only what the scissor and surface clip let through; without these
+  ops the engine turned such a clear into a whole-target clear. They are
+  recorded with `vkCmdClearAttachments` inside a render pass, after any pending
+  deferred clear of the target, and the rectangle is scaled for
+  `PS3_RES_SCALE` targets (`VK_RECT_CLEAR=0` turns them off). On the device
+  Resistance turned out never to clear part of a target, so they were not the
+  cause of its glitches; they are kept because the Metal backend has them.
+- **Ops the Metal backend had and Vulkan lacked**: `copy_rect` (a
+  point-sampled quad, one pipeline per destination format),
+  `depth_snapshot_rgba8` (a depth target read as A8R8G8B8 through the GPU),
+  `color_snapshot_rect` (Resistance samples its 320x192 and 80x48 blur targets
+  as their top-left 320x180 and 80x45; bound whole, the bloom showed a seam),
+  and the vertex cache (`vbuf_create`, `vbuf_release`, `draw_vbuf`: one
+  host-coherent pool, `VK_VBUF_POOL_MB`, 256 by default; the engine had the
+  cache off on Vulkan only because the ops were missing;
+  `PS3RECOMP_ENG_VCACHE=0` turns it off).
+- **Samplers as the Metal backend makes them**: the sampler table held 64
+  states and, once full, every new state got a NEAREST, REPEAT, level-0
+  default — blocky distant textures and post-process quads wrapping their
+  edges. It now holds 1024, and a full table falls back to linear clamp with a
+  log line. `rsx_be_sampler_desc.border` was ignored (always transparent
+  black): a shadow map's border is depth 1.0, so everything outside the map
+  read as fully shadowed, in hard-edged rectangles (`VK_SAMPLER_BORDER=0`
+  restores the old behaviour). A sampler with no mip filter now samples level 0
+  with its min filter (maxLod 0.25) instead of being pinned to the mag filter.
+- **Blend constant factors** (`0x8001`-`0x8004`): Resistance's engine has no
+  `set_blend_color`, so the Vulkan constant stayed (0,0,0,0): a pass weighted
+  by CONSTANT vanished and one weighted by ONE_MINUS_CONSTANT covered what was
+  under it. Without `RSX_BE_HAS_BLEND_COLOR` they map to ONE, as on Metal.
+- **A zeta smaller than the colour target** is attached anyway and the draw
+  uses the smaller area, as on Metal; the shared scratch depth used before is
+  cleared only when it grows, so those draws tested against another pass's
+  depth (`VK_ZETA_SHRINK=0` goes back).
+- **Invariant position** (`rsx_shader_spirv.cpp`): the vertex stage's
+  `Position` is decorated `Invariant`, as the MSL path marks
+  `[[position, invariant]]`. Resistance's foliage writes depth with one vertex
+  program and colour with another under `DEPTH_FUNC EQUAL`; compiled apart,
+  the two depths can differ in the last bit and the EQUAL pass leaves holes
+  (`PS3RECOMP_SPIRV_INVARIANT=0` turns it off).
+- **Fewer GPU round trips**: a new colour or depth target, and a depth
+  snapshot's image, are cleared inside the open draw batch instead of a
+  submission of their own followed by a wait — 4 to 6 waits a frame on Adreno
+  (`VK_INIT_BATCH=0` goes back). `VK_PRESENT_PROF=1` prints, every 120 frames,
+  the waits by source line, the batch flushes, and the frame time with the part
+  spent waiting on GPU fences.
 - **Guest shaders on Adreno** (`rsx_shader_spirv.cpp`): HLSL → SPIR-V with
   glslang on the device, then SPIRV-Tools' legalization and performance passes
   when the build has them (`PS3RECOMP_HAVE_SPIRV_OPT`; `PS3RECOMP_SPIRV_OPT=2`
@@ -911,7 +948,16 @@ the Mac build is unchanged except for the thread-join fix below.
   GET per claim), matched on the job manager's own code so no other SPU image
   is touched. On the tablet (8 cores for more than 20 host threads) the hang
   came within 2–3 minutes in both early runs; the fix is on by default on
-  Android and being verified. On the Mac it stays opt-in.
+  Android and made it rarer, but one later session still hung the same way, so
+  the drop now logs `[wws] descriptor cache dropped` (the first time, then
+  every 2^20 claims) to prove it engages there. On the Mac it stays opt-in.
+- **`runtime/spu/spu_helpers.h`**, `spu__rz_fix`: the lanes the vector float
+  path sends back (an operand with exponent 255, a result at ±FLT_MAX) were all
+  redone with the exact integer emulation; on the tablet that was half of the
+  physics solver job's time, with the main thread waiting on it. They now go
+  through `spu__fa_any`/`spu__fm_any`/`spu__fma_any`, which take the double
+  path where it is exact by construction and the integer path otherwise
+  (`runtime/spu/tests/test_spu_float_neon.c` passes).
 
 ### Port changes (`port/`)
 
