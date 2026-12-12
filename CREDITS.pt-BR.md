@@ -101,6 +101,19 @@ v0.17.0 ou a este port), com os autores mantidos nos cabeçalhos do patch:
   licença). MIT.
 - A [PS3 Developer Wiki](https://www.psdevwiki.com/ps3/).
 
+## Android (experimental)
+
+- O [port de PES 2013](https://github.com/erikomis/pes2013-recomp) do mesmo
+  autor — o build de Android de onde este foi adaptado: o backend Vulkan
+  ajustado na Adreno (sobre o `e85647a` do ps3recomp upstream), o APK montado
+  sem Gradle, a preparação dentro do app (`port/res_android.cpp`) e o controle
+  na tela.
+- O [Android NDK e SDK](https://developer.android.com/), o `SDLActivity` do
+  SDL2 (zlib), o glslang e o SPIRV-Tools (compilados dentro do app) e o FFmpeg
+  (LGPL, compilado como bibliotecas compartilhadas a partir da versão do
+  ffmpeg.org, só decodificadores; um APK compilado por você leva
+  `libavcodec.so` e `libavutil.so`).
+
 ## Jogo
 
 Resistance: Fall of Man © 2006 Sony Interactive Entertainment LLC,

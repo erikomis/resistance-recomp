@@ -71,6 +71,7 @@ updated when the project status, supported game version or target platforms chan
 | Game update v1.7 for the campaign | ✅ when you have the update's files; the menus stay 01.00 |
 | The app: one-click install from your disc, rebuild, play, settings, saves | ✅ |
 | Online multiplayer | 🚧 through [PS Rewired](https://psrewired.com), a community server that lists the game ([plan](ROADMAP.md#online-multiplayer-through-ps-rewired-future)): Online Game reaches PS Rewired's lobby with the v1.7 menus (2026-11-11): the game list, creating a game; a full match and a "Play online" button in the app are next |
+| Android (arm64, Vulkan) | 🧪 **experimental, just started** (2026-12-12): menus, movies and campaign gameplay with a DualSense on one tablet (Adreno 825); rendering glitches, 10–28 fps in heavy scenes and a physics hang still open; no APK, build it yourself ([below](#android-experimental)) |
 | Linux and Windows | ⏳ not supported (a Windows launcher preview exists; the game itself builds only on macOS) |
 
 The full table, with what each fix was, is in
@@ -250,6 +251,8 @@ What is being worked on now (details in [ROADMAP.md](ROADMAP.md)):
 - **The rare hang** where the SPU job manager stops: the hang report is in
   the game to catch it.
 - **The snow lighting** in "Ice and Iron".
+- **Android (experimental):** fixing the Vulkan rendering glitches and the
+  frame rate, and verifying the physics-hang fix ([details](#android-experimental)).
 - **Pull requests to [ps3recomp](https://github.com/sp00nznet/ps3recomp)**
   for the toolkit fixes made here.
 
@@ -270,6 +273,35 @@ Support/resistance-recomp/deps` (no Homebrew), sets up the toolkit, decrypts,
 lifts and builds; run it again and it continues where it stopped. Every step,
 the v1.7 campaign and the environment variables are in
 [docs/TECHNICAL.md](docs/TECHNICAL.md#building-from-source).
+
+## Android (experimental)
+
+> [!WARNING]
+> **Experimental and just starting, with bugs.** It runs on one tablet so
+> far (Snapdragon 8s Gen 4 / Adreno 825, Android 16): title screen, menus,
+> movies, the campaign with a DualSense paired to the tablet, saves. Open:
+> rendering glitches on Vulkan (half-screen seams, flicker, white flashes),
+> 10–28 fps in heavy gameplay, a physics hang whose fix is being verified,
+> touch controls not tuned for a shooter. No APK is published.
+
+The same code the Mac build lifts from your disc, compiled for arm64 Android
+with the toolkit's Vulkan backend (from the author's
+[PES 2013 port](https://github.com/erikomis/pes2013-recomp)). You need a Mac
+that has built the port and the v1.7 campaign, the Android SDK and NDK, SDL2
+and glslang sources, FFmpeg built for Android, and a device with USB
+debugging:
+
+```sh
+export ANDROID_HOME=<Android SDK> ANDROID_NDK=<NDK r30>
+export RES_ANDROID_SRC=<SDL2 and glslang sources> RES_FFMPEG=<FFmpeg for Android>
+android/build.sh eboot && android/build.sh game
+android/package_apk.sh --install
+android/push_data.sh      # your decrypted executables, saves and disc, over adb
+```
+
+Everything done for Android, file by file, is in
+[docs/TECHNICAL.md](docs/TECHNICAL.md#android-experimental); status and next
+steps in [ROADMAP.md](ROADMAP.md#android-experimental).
 
 ## Fixes made here
 
@@ -317,6 +349,7 @@ applied by `tools/setup_toolkit.sh`. The ones that got the game going:
 | --- | --- |
 | [`port/`](port/) | The game-specific code: boot, exitspawn, the optional game patches, SPU registration |
 | [`patches/`](patches/) | The toolkit patch |
+| [`android/`](android/) | The experimental Android build and app (scripts, manifest, activities, on-screen pad) |
 | [`tools/`](tools/) | Install, rebuild, decrypt, play and capture scripts |
 | [`launcher/`](launcher/) | The app |
 | [`docs/`](docs/) | Technical notes and screenshots |

@@ -7,7 +7,9 @@ campanha da atualização v1.7) para macOS/arm64 e o que vem a seguir. Mesmo
 formato do roadmap do inFAMOUS 2.
 `[x]` = feito e verificado; `[ ]` = a fazer; "(em andamento)" = sendo feito.
 
-## Resumo (2026-12-05)
+## Resumo (2026-12-12)
+
+- **Android, experimental, recém-começado (2026-12-12):** o mesmo código traduzido, compilado para Android arm64 com o backend Vulkan do toolkit, roda num tablet (Snapdragon 8s Gen 4, Adreno 825, Android 16): tela de título, menus, vídeos com legendas, a passagem do EBOOT para o `game.self` e o gameplay da campanha com um DualSense, saves. Ainda tem bugs: falhas de renderização no Vulkan, 10–28 fps nas cenas pesadas, um travamento da física cuja correção está em verificação. Nenhum APK publicado. Tudo o que foi feito até aqui e o que está aberto está em [Android (experimental)](#android-experimental).
 
 - **Jogado até Somerset (2026-12-05):** na mão com um DualSense, seguindo de "Angel", em Cheshire, por "Search and Rescue" e "Common Ground", em Somerset, até "A Disturbing Discovery" (resolução interna 2x, opção de 60 fps desligada). Em média, com a janela à vista: 55 fps em "Search and Rescue", 57 em "Common Ground" e no começo de "A Disturbing Discovery"; nenhum travamento, nenhum timeout das SPUs, e o jogo seguiu rodando 35 minutos com a janela escondida. Vistos de longe, alguns tufos da grama alta de Somerset são desenhados como cartões opacos (a cor de fundo da textura em volta das folhas); de perto ficam certos. O `RSX_AA_LOG=1` mostra que o jogo nunca liga o alpha-to-coverage, e ler os códigos de comparação do alpha test de outro jeito não mudou nada jogando, então nenhum dos dois é a causa; o próximo passo é capturar o quadro.
 
@@ -72,6 +74,31 @@ formato do roadmap do inFAMOUS 2.
 - **Em andamento:** seguir jogando de Somerset ("A Disturbing Discovery"; a próxima é Bristol) até o fim da campanha; as otimizações do engine de desenho do Resistance 2 para as cenas pesadas; a grama que pisca; a grama alta de Somerset desenhada como cartões opacos.
 - **Em aberto:** pontos escuros na vegetação (parece ser o conteúdo do próprio jogo, o alpha granulado das folhas; ainda não comparado com o RPCS3); um defeito nos olhos de um personagem que não foi reproduzido (precisa de um jeito de reproduzir); o centro/LFE variando na música do menu (corrigido no código em 2026-11-06, a corrida no layout das caixas de som; falta conferir de ouvido); os menus continuam os da 01.00 (o EBOOT da v1.7 só existe em NPDRM); teclado, mouse, vibração e os novos ajustes de gráficos ainda não foram usados jogando; um controle físico com o launcher; Windows não testado (o jogo, e o novo mixer de áudio), sem Linux.
 - **Próximo:** o resto da campanha na mão (de Bristol à Chimeran Tower, os veículos e os chefes); 60 fps nas três fases mais pesadas ("The Cathedral", "No Way Out", "Ice and Iron": 47, 44 e 56 fps sem limite desde o trabalho do Resistance 2); o travamento raro em que o job manager das SPUs para (o relatório de travamento pega); a iluminação da neve em "Ice and Iron" comparada com o RPCS3; um teste jogando da correção do pool de shadow maps na cena onde os retângulos apareciam; reproduzir o defeito nos olhos; comparar a vegetação com o RPCS3; uma sessão de jogo com teclado e mouse, vibração e os novos ajustes de gráficos; um controle físico com o launcher; Windows.
+
+## Android (experimental)
+
+**Experimental e recém-começado (iniciado em 2026-12-12).** O port roda no Android, com bugs, por enquanto num tablet só: um Lenovo Idea Tab Pro Gen 2 (Snapdragon 8s Gen 4, GPU Adreno 825, Android 16). Nenhum APK é publicado: ele é compilado a partir do código-fonte, como a versão de Mac, com os arquivos do seu próprio jogo. O alvo é qualquer aparelho arm64 com Vulkan 1.1 ou mais novo, mas nenhum outro aparelho foi testado. Como é compilado, arquivo por arquivo, está em [docs/TECHNICAL.pt-BR.md](docs/TECHNICAL.pt-BR.md#android-experimental).
+
+Como funciona, em resumo: nada é traduzido de novo. O C/C++ que o build de Mac gera a partir do seu disco é compilado com o NDK do Android para arm64 em duas bibliotecas compartilhadas dentro de um APK, `libmain.so` (o EBOOT 01.00, os menus) e `libgame.so` (o `game.self` v1.7, a campanha), cada uma rodada pela sua própria activity no seu próprio processo, como o console troca o processo inteiro no exitspawn. Os gráficos passam pelo backend Vulkan do toolkit sobre o mesmo draw engine que o backend Metal usa, então as correções do draw engine feitas para o Mac valem; janela, entrada e áudio passam pelo SDL2.
+
+O que funciona (2026-12-12, nesse tablet):
+
+- [x] Boot, telas legais, tela de título e menus, desenhados com Vulkan e os próprios shaders do jogo (HLSL → SPIR-V no aparelho).
+- [x] Vídeos com legendas: FFmpeg compilado para Android (só os decodificadores H.264, MPEG-2 e AC3); sem ele o fundo do vídeo da tela de título ficava vermelho chapado.
+- [x] A passagem do EBOOT para o `game.self`: o exitspawn inicia a activity da campanha no seu próprio processo e o processo dos menus termina.
+- [x] Gameplay da campanha com um DualSense pareado ao tablet por Bluetooth; os controles na tela se escondem enquanto há um controle conectado.
+- [x] Saves e o perfil, gravados e lidos no armazenamento do próprio app.
+- [x] Dois crashes corrigidos no caminho: duas threads do jogo esperando (join) a mesma thread ao mesmo tempo (a biblioteca C do Android aborta ao destruir um mutex pela segunda vez; uma correção para o Mac também), e a tabela de objetos do backend Vulkan (2048 entradas, "object table full" 187.000 vezes numa sessão; agora 8192, nenhuma vez desde então).
+
+Bugs conhecidos e próximos passos:
+
+- [ ] (em andamento) **Falhas de renderização no Vulkan:** metade da tela mostrando uma imagem velha ou uma emenda atravessando a tela, cintilação, clarões brancos, geometria que oscila. A primeira correção está no patch e em teste: limpezas parciais (com scissor) feitas com `vkCmdClearAttachments` em vez de virarem limpezas do alvo inteiro, o mesmo bug que o backend Metal tinha corrigido para a tela dividida. Mais correções de renderização no Vulkan estão em andamento.
+- [ ] **Taxa de quadros:** 10–28 fps no gameplay pesado, até uns 60 nas cenas leves. Meta: 30 estáveis, depois 60.
+- [ ] (em andamento) **O travamento da física** ("Physics SPU Solver Timed Out!" / "Collision Timed Out!"): o travamento raro do Mac aconteceu em 2–3 minutos nas duas primeiras sessões no Android (8 núcleos para mais de 20 threads do host). A correção (uma SPU pegando um descritor de job velho do cache do job manager WWS, `SPU_WWS_DESC_REFRESH`) vem ligada por padrão no Android e está em verificação: a primeira sessão com ela passou de quatro minutos sem travar. No Mac ela continua opcional até ser verificada lá também.
+- [ ] **Controles na tela:** o layout do port de PES 2013 com os rótulos do Resistance, não ajustado para um jogo de tiro em primeira pessoa. O jeito de jogar é com controle.
+- [ ] **Nenhum APK pronto:** você compila num Mac que já compilou o port de Mac (a tradução, a campanha v1.7) e copia o seu disco e os executáveis descriptografados para o aparelho por adb (`android/push_data.sh`).
+- [ ] **Um aparelho testado** (Adreno 825). Outras GPUs (Mali, Xclipse, Adreno mais antigas) não foram testadas.
+- [ ] Ainda não verificados de propósito no Android: a mixagem do som, a vibração, o menu do jogo, uma sessão longa.
 
 ## Varredura das fases (2026-11-14)
 
@@ -572,6 +599,7 @@ Feito em 2026-10-22: a campanha roda a v1.7 (veja "Estado atual").
 
 ### Outras plataformas
 
+- [ ] (em andamento, experimental) Android (arm64, Vulkan): roda num tablet, com bugs; veja [Android (experimental)](#android-experimental).
 - [ ] Linux (Vulkan) e Windows (D3D12), com o launcher e o rebuild rodando nativamente. O carregamento do XInput em tempo de execução no Windows (upstream #494) está no patch do toolkit, sem teste no Windows; a nova cadência do mixer de áudio também.
 
 ### Multiplayer online pelo PS Rewired (futuro)

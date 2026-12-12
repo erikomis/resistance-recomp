@@ -72,6 +72,7 @@ atualizado quando mudar o estado do projeto, a versão do jogo suportada ou as p
 | Atualização v1.7 do jogo na campanha | ✅ quando você tem os arquivos da atualização; os menus continuam na 01.00 |
 | O app: instalação com um clique a partir do seu disco, recompilação, jogar, ajustes, saves | ✅ |
 | Multiplayer online | 🚧 pelo [PS Rewired](https://psrewired.com), um servidor da comunidade que lista o jogo ([plano](ROADMAP.pt-BR.md#multiplayer-online-pelo-ps-rewired-futuro)): o Online Game chega ao lobby do PS Rewired com os menus v1.7 (2026-11-11): a lista de partidas, criar uma partida; uma partida completa e um botão "Jogar online" no app são os próximos passos |
+| Android (arm64, Vulkan) | 🧪 **experimental, recém-começado** (2026-12-12): menus, vídeos e gameplay da campanha com um DualSense num tablet (Adreno 825); falhas de renderização, 10–28 fps nas cenas pesadas e um travamento da física ainda em aberto; sem APK, você compila ([abaixo](#android-experimental)) |
 | Linux e Windows | ⏳ sem suporte (existe uma prévia do launcher para Windows; o jogo em si só compila no macOS) |
 
 A tabela completa, com o que foi cada correção, está em
@@ -259,6 +260,9 @@ O que está sendo feito agora (detalhes no [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md))
 - **A grama** que some ou pisca: falta confirmar com a tabela de alvos
   maior.
 - **A iluminação da neve** em "Ice and Iron".
+- **Android (experimental):** corrigir as falhas de renderização no Vulkan e
+  a taxa de quadros, e verificar a correção do travamento da física
+  ([detalhes](#android-experimental)).
 - **Pull requests no [ps3recomp](https://github.com/sp00nznet/ps3recomp)**
   com as correções do toolkit feitas aqui.
 
@@ -280,6 +284,36 @@ prepara o toolkit, descriptografa, traduz e compila; rode de novo e ele
 continua de onde parou. Cada etapa, a campanha v1.7 e as variáveis de
 ambiente estão em
 [docs/TECHNICAL.pt-BR.md](docs/TECHNICAL.pt-BR.md#compilando-a-partir-do-código).
+
+## Android (experimental)
+
+> [!WARNING]
+> **Experimental e recém-começado, com bugs.** Por enquanto roda num tablet
+> (Snapdragon 8s Gen 4 / Adreno 825, Android 16): tela de título, menus,
+> vídeos, a campanha com um DualSense pareado ao tablet, saves. Em aberto:
+> falhas de renderização no Vulkan (emendas de meia tela, cintilação, clarões
+> brancos), 10–28 fps no gameplay pesado, um travamento da física cuja
+> correção está em verificação, controles na tela não ajustados para um jogo
+> de tiro. Nenhum APK é publicado.
+
+O mesmo código que o build de Mac traduz a partir do seu disco, compilado para
+Android arm64 com o backend Vulkan do toolkit (vindo do
+[port de PES 2013](https://github.com/erikomis/pes2013-recomp) do mesmo autor).
+Você precisa de um Mac que já compilou o port e a campanha v1.7, do Android SDK
+e NDK, dos fontes do SDL2 e do glslang, do FFmpeg compilado para Android e de
+um aparelho com depuração USB:
+
+```sh
+export ANDROID_HOME=<Android SDK> ANDROID_NDK=<NDK r30>
+export RES_ANDROID_SRC=<fontes do SDL2 e do glslang> RES_FFMPEG=<FFmpeg para Android>
+android/build.sh eboot && android/build.sh game
+android/package_apk.sh --install
+android/push_data.sh      # seus executáveis descriptografados, saves e disco, por adb
+```
+
+Tudo o que foi feito para o Android, arquivo por arquivo, está em
+[docs/TECHNICAL.pt-BR.md](docs/TECHNICAL.pt-BR.md#android-experimental); estado
+e próximos passos em [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md#android-experimental).
 
 ## Correções feitas aqui
 
@@ -332,6 +366,7 @@ aplicado pelo `tools/setup_toolkit.sh`. As que fizeram o jogo andar:
 | --- | --- |
 | [`port/`](port/) | O código específico do jogo: boot, exitspawn, os patches opcionais do jogo, registro das SPUs |
 | [`patches/`](patches/) | O patch do toolkit |
+| [`android/`](android/) | O build e o app experimentais para Android (scripts, manifest, activities, controle na tela) |
 | [`tools/`](tools/) | Scripts de instalação, recompilação, descriptografia, jogo e captura |
 | [`launcher/`](launcher/) | O app |
 | [`docs/`](docs/) | Notas técnicas e prints |

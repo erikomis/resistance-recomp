@@ -823,12 +823,199 @@ its own window).
 | `SPU_DUMP_MISS=<dir>` | write every SPU image/policy module that has no lifted code to `<dir>` |
 | `VDEC_PICLOG=1`, `PPU_STACKINFO_LOG=1` | log the first decoded pictures / every stack-information query |
 
+## Android (experimental)
+
+**Experimental, begun 2026-12-12, with known bugs.** It runs on one device so
+far, a Lenovo Idea Tab Pro Gen 2 (Snapdragon 8s Gen 4, Adreno 825, Android 16):
+title screen, menus, movies with subtitles, the EBOOT → `game.self` hand-off,
+campaign gameplay with a DualSense paired to the tablet, saves. Open: rendering
+glitches on Vulkan (being fixed), 10–28 fps in heavy gameplay, a physics hang
+whose fix is under verification, touch controls not tuned for a shooter, no
+prebuilt APK. Status and next steps: [ROADMAP.md](../ROADMAP.md#android-experimental).
+
+Nothing is lifted again for Android: the C/C++ that `tools/install.sh` (EBOOT)
+and `tools/v17/regen_v17.sh` (the v1.7 `game.self`) generate on the Mac is
+compiled with the NDK for arm64-v8a. Most of the Android plumbing — the Vulkan
+backend tuned on Adreno, the APK built without Gradle, the app-side setup and
+the on-screen pad — comes from the author's
+[PES 2013 port](https://github.com/erikomis/pes2013-recomp), which runs on the
+same tablet. Every Android-only change is behind `__ANDROID__` / `ANDROID`;
+the Mac build is unchanged except for the thread-join fix below.
+
+### Toolkit changes (in the patch)
+
+- **Vulkan backend** (`libs/video/rsx_vulkan_backend.c/.h`,
+  `rsx_shader_spirv.cpp`, `rsx_present_thread.h`, `rsx_tex_filter.h`,
+  `rsx_vk_thread.h`, `vulkan/rsx_vk_smaa_src.h`): replaced by the one from a
+  newer ps3recomp (upstream `e85647a`) with the PES 2013 port's Android and
+  Adreno work on top. Every backend implements the same `rsx_draw_backend`
+  vtable (`rsx_draw_engine.h`), so it runs over the same register-file draw
+  engine as Metal and inherits this port's draw-engine fixes. Three ops the
+  PES engine has and this one does not (`depth_as_color`, `set_blend_color`,
+  `texture_upload_ordered`) are compiled only under `RSX_BE_HAS_DEPTH_AS_COLOR`,
+  `RSX_BE_HAS_BLEND_COLOR` and `RSX_BE_HAS_UPLOAD_ORDERED`, which Resistance's
+  engine does not define. Vulkan is loaded at run time (no link against
+  `libvulkan`); the window is SDL2's.
+- **Object table** (`VK_ENG_MAX_OBJ`): 2048 → 8192. Resistance keeps up to
+  1024 textures, 512 colour and 512 depth targets plus their views and
+  snapshots; at 2048 one run logged "object table full" about 187,000 times and
+  draws lost textures and targets. None since.
+- **Partial clears** (`clear_color_rect`, `clear_depth_stencil_rect`, new,
+  being tested): RSX clears only what the scissor and surface clip let
+  through. Without these ops the engine turned such a clear into a whole-target
+  clear, and Resistance clears part of a target while keeping the rest (the
+  half-screen seams, white flashes, depth lost mid-frame). They are recorded
+  with `vkCmdClearAttachments` inside a render pass, with any pending deferred
+  clear of the target first so the guest's order is kept; the rectangle is
+  scaled for `PS3_RES_SCALE` targets. Other rendering glitches (flicker,
+  oscillating geometry) are still being worked on, so this file will change.
+- **Guest shaders on Adreno** (`rsx_shader_spirv.cpp`): HLSL → SPIR-V with
+  glslang on the device, then SPIRV-Tools' legalization and performance passes
+  when the build has them (`PS3RECOMP_HAVE_SPIRV_OPT`; `PS3RECOMP_SPIRV_OPT=2`
+  default, `1` legalization only, `0` off). glslang's own pass list leaves the
+  decompiler's `r[64]`/`h[64]` register arrays and their init loops in the
+  module, and Adreno's compiler crashed on them in
+  `vkCreateGraphicsPipelines`. A pair that still crashes the driver is
+  remembered and skipped on the next run (`PS3RECOMP_VK_PIPE_GUARD`); the
+  driver's pipeline cache is kept in `PS3RECOMP_VK_PIPELINE_CACHE`.
+- **`CMakeLists.txt`**: the Vulkan backend is allowed on Android; on Android
+  SDL2 and glslang are targets of the same CMake project (they must be the
+  `libSDL2.so` the APK loads, and there is no package to find), and
+  SPIRV-Tools-opt is linked when present; `ps3recomp_runtime` links
+  `jnigraphics`, `log` and `android`; the Metal translation, `ps3recomp_host`
+  and the boot smoke test are skipped (`if(UNIX AND NOT ANDROID)`, three
+  places), so a cross build never picks up the Mac's spirv-cross.
+- **`libs/spurs/cellFiber.c`**: an Android stub. Bionic has no
+  `getcontext`/`makecontext`/`swapcontext`; Resistance imports no cellFiber,
+  so fiber creation just fails.
+- **`runtime/platform/win32_compat.c`**: thread affinity through
+  `sched_setaffinity(pthread_gettid_np(...))`; bionic has no
+  `pthread_setaffinity_np`.
+- **`runtime/syscalls/sys_ppu_thread.c/.h`** (all POSIX hosts): two guest
+  threads may join the same thread at once (the movie player does). Each
+  waits and returns `CELL_OK`, but only the first calls `pthread_join` and the
+  last one out destroys the mutex and condition variable (`joiners`,
+  `reaped`). A second `pthread_join` or `pthread_mutex_destroy` is undefined;
+  bionic aborts on the latter, which killed the app.
+- **`runtime/spu/spu_channels.c`**, `spu_wws_desc_cache_drop`
+  (`SPU_WWS_DESC_REFRESH=1`): the WWS job manager's claim loop (LS `0x2298`)
+  GETLLARs the job-list header but reads the next job descriptor from a
+  128-byte copy it keeps at LS `0xD00`, re-fetched only when the line address
+  differs from the tag at LS `0x1490`. On hardware an SPU gets back to that
+  loop about a microsecond after posting a completion; here it is a host
+  thread that can be descheduled for 0.8–26 ms, during which the PPU reset the
+  list and posted new batches, so the SPU claimed a descriptor from an earlier
+  batch, ran a job twice over the shared physics scratch, and the game hung on
+  "Physics SPU Solver/Collision Timed Out!". Clearing the tag at each
+  claim-loop GETLLAR makes the loop fetch the line every time (one 128-byte
+  GET per claim), matched on the job manager's own code so no other SPU image
+  is touched. On the tablet (8 cores for more than 20 host threads) the hang
+  came within 2–3 minutes in both early runs; the fix is on by default on
+  Android and being verified. On the Mac it stays opt-in.
+
+### Port changes (`port/`)
+
+- **`main.cpp`**: on Android the Vulkan backend's three entry points take the
+  place of Metal's; `main` is `SDL_main` (SDLActivity enters `libmain.so` /
+  `libgame.so` through it) and calls `res_android_setup` first; the guest runs
+  on its own thread with a 256 MB stack, because SDL_main runs on a Java
+  thread with a small stack and lifted code recurses as deep as the guest.
+- **`stubs.cpp`**: exitspawn on Android starts the other library's activity
+  (`res_android_spawn`) and ends the process, instead of `execv` of the sibling
+  build.
+- **`CMakeLists.txt`**: on Android the target is a shared library named by
+  `RES_ANDROID_LIB` (`main` = EBOOT, `game` = `game.self`), compiled with
+  `RES_ANDROID_ROLE`, linked with SDL2, `log` and `android`, with 16 KB
+  page-aligned segments (`-z max-page-size=16384`, required by 16 KB-page
+  devices from Android 15) and `--gc-sections`; the lifted sources are built
+  with `-g0` (the NDK's `-g` multiplies the compiler's memory and the object
+  size for symbols nobody reads); no install rule.
+- **`res_android.cpp`** (new, adapted from the PES port): what
+  `tools/play.sh` does on the Mac, done inside the app. Everything lives in
+  the app's internal storage (`filesDir`); stdout and stderr go through a pipe
+  to logcat (tag `Resistance`) and to `log/<role>-last.log` (the previous one
+  kept as `-prev`). The spawn's environment comes back from Java as
+  `--env NAME=value` arguments; because the launcher activity is exported,
+  only the names exitspawn passes are accepted, and the spawn data file only
+  if its `realpath` is inside the app's own `tmp/`. `env.txt` (one
+  `VAR=value` per line) overrides the defaults: the VFS and HDD roots, the
+  SPIR-V and pipeline caches, the pipeline guard, FFmpeg's library names, the
+  Vulkan window in full screen with the guest's programs, `VK_DRAW_BATCH=1`,
+  `SPU_WWS_DESC_REFRESH=1` and `PAD_NO_KEYBOARD=1` (`SPU_MFC_LOOKUP_CACHE` and
+  `AUDIO_ELASTIC` are carried over from the PES defaults and not read by this
+  toolkit). SDL hints: landscape only, the back button trapped, the
+  accelerometer not listed as a joystick. It also implements
+  `res_android_spawn`, which calls `ResActivity.spawnPeer` through JNI.
+- **`res_touch.cpp`** (new): the on-screen controls' state from
+  `TouchPad.java`, presented as an SDL virtual game controller, so cellPad
+  reads it like any pad; detached while a physical controller is connected.
+
+### The app (`android/`)
+
+- **`app/AndroidManifest.xml`**: package `io.github.resistancerecomp`, Vulkan
+  required, landscape, min SDK 31, target 35. `ResActivity` (launcher, runs
+  `libmain.so`) and `ResGameActivity` (process `:game`, runs `libgame.so`),
+  both `singleTask`; exitspawn switches between them with
+  `FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_CLEAR_TASK`. Native libraries are
+  stored uncompressed (`extractNativeLibs="false"`).
+- **`app/java/.../ResActivity.java`, `ResGameActivity.java`**: SDL 2.32's
+  `SDLActivity` with the library list (`c++_shared`, `SDL2`, the game), the
+  `--env` arguments and `spawnPeer`; **`TouchPad.java`**: the on-screen pad
+  (floating left stick, d-pad, face buttons, L1/L2/R1/R2, a right stick),
+  from the PES port, hidden by a physical controller.
+- **`CMakeLists.txt`**: the NDK build: SDL2 as `libSDL2.so`, glslang with
+  SPIRV-Tools (static, `-O2`), the toolkit with `PS3RECOMP_RSX_VULKAN=ON`, then
+  `port/`.
+- **`build.sh eboot|game`**: configures and builds `build/android-eboot` or
+  `build/android-game` with the guards of the PES port (one build at a time,
+  stop on low memory, refuse low disk).
+- **`package_apk.sh [--install]`**: the APK without Gradle: `javac` (SDL's Java
+  and the port's) → `d8` → `aapt2` → the stripped native libraries
+  (`libmain.so`, `libgame.so`, `libSDL2.so`, `libc++_shared.so`, FFmpeg's
+  `libavcodec.so`/`libavutil.so`) stored uncompressed → `zipalign -P 16` →
+  `apksigner` with the standard debug key. `RES_APK_PLACEHOLDER=1` packs the
+  Java only, so `push_data.sh` can copy the game while the libraries build.
+- **`push_data.sh [elf] [data] [disc]`** and **`tar_stream.py`**: copy your
+  decrypted `EBOOT.elf` and v1.7 `game.elf`, the Mac's installed data and
+  saves, and the disc's `PS3_GAME` (about 18 GB) into the app's storage over
+  `adb exec-in run-as`, streamed as tar (with owner-writable modes, since the
+  disc's directories are read-only).
+
+On the device (`/data/data/io.github.resistancerecomp/files`): `disc/PS3_GAME`,
+`elf/EBOOT.elf`, `elf/game.elf`, `dev_hdd0`, `dev_hdd1`, `cache/`, `tmp/`,
+`log/main-last.log`, `log/game-last.log`, and an optional `env.txt`.
+
+### Building it
+
+What it was built with: Android NDK r30, SDL 2.32.10, glslang 15.4.0 with
+SPIRV-Tools and SPIRV-Headers at the commits its `known_good.json` names, and
+FFmpeg 9.1 from the official ffmpeg.org tarball (SHA-256 checked), configured
+as shared libraries with only the H.264, MPEG-2 video and AC3 decoders (LGPL),
+plus the Android SDK (build-tools, platform 35 or newer) and a JDK 17. The
+host is a Mac that has already built the Mac port and the v1.7 campaign.
+
+```sh
+export ANDROID_HOME=<Android SDK> ANDROID_NDK=<NDK r30>
+export RES_ANDROID_SRC=<folder with SDL2-2.32.x/ and glslang-15.x/>
+export RES_FFMPEG=<FFmpeg for android-arm64: include/ and lib/>
+android/build.sh eboot              # build/android-eboot/port/libmain.so
+android/build.sh game               # build/android-game/port/libgame.so
+android/package_apk.sh --install    # build/android/resistance.apk, adb install
+android/push_data.sh                # elf, data, disc
+```
+
+Then start "Resistance" on the device. Logs:
+`adb shell run-as io.github.resistancerecomp cat files/log/main-last.log`
+(`game-last.log` for the campaign), or `adb logcat -s Resistance`.
+`PS3RECOMP_VK_FPS=1` in `env.txt` logs the frame rate.
+
 ## Layout
 
 | Path | What it is |
 | --- | --- |
 | [`port/`](../port/) | The port: `main.cpp` (boot, guest thread, exitspawn data block), `stubs.cpp` (exitspawn and the window-state hand-off, `RES_PEEK`), `patches.cpp` and `patches/*.insn.json` (the optional 60 fps / FOV patches), `CMakeLists.txt` (with the `Resistance` launcher target), `config.toml`, `spu/spu_workloads.c` (SPU registration); `spu_v17/` is generated by `tools/v17/regen_v17.sh` |
 | [`patches/`](../patches/) | The toolkit patch over ps3recomp v0.17.0 |
+| [`android/`](../android/) | Experimental Android build: NDK CMake project, `build.sh`, `package_apk.sh`, `push_data.sh` and the app (manifest, activities, on-screen pad); the native side is `port/res_android.cpp` and `port/res_touch.cpp` |
 | [`tools/`](../tools/) | `setup_toolkit.sh`, `rebuild.sh`, `relift.sh`, `regen_spu_pm.sh`, `extract_pm.py`, `regen_rawspu.sh`, `extract_rawspu_elf.py`, `play.sh` and the run scripts; `v17/` (the v1.7 campaign: `regen_v17.sh`, `psarc_extract.py`, `spu_workloads.c`) |
 | [`launcher/`](../launcher/) | The desktop launcher (Tauri): settings, disc, saves, rebuild and Play |
 | [`ROADMAP.md`](../ROADMAP.md) | Status and next steps |
