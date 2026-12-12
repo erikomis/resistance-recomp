@@ -857,8 +857,8 @@ própria janela).
 ## Android (experimental)
 
 **Experimental, iniciado em 2026-12-12, com bugs conhecidos.** Por enquanto
-roda num aparelho só, um Lenovo Idea Tab Pro Gen 2 (Snapdragon 8s Gen 4,
-Adreno 825, Android 16): tela de título, menus, vídeos com legendas, a
+roda num aparelho só, um tablet com Snapdragon 8s Gen 4
+(Adreno 825, Android 16): tela de título, menus, vídeos com legendas, a
 passagem do EBOOT para o `game.self`, gameplay da campanha com um DualSense
 pareado ao tablet, saves. Em aberto: falhas de renderização no Vulkan (sendo
 corrigidas), 10–28 fps no gameplay pesado, um travamento da física cuja

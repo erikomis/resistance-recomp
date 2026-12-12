@@ -826,7 +826,7 @@ its own window).
 ## Android (experimental)
 
 **Experimental, begun 2026-12-12, with known bugs.** It runs on one device so
-far, a Lenovo Idea Tab Pro Gen 2 (Snapdragon 8s Gen 4, Adreno 825, Android 16):
+far, a Snapdragon 8s Gen 4 tablet (Adreno 825, Android 16):
 title screen, menus, movies with subtitles, the EBOOT → `game.self` hand-off,
 campaign gameplay with a DualSense paired to the tablet, saves. Open: rendering
 glitches on Vulkan (being fixed), 10–28 fps in heavy gameplay, a physics hang

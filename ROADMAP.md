@@ -77,7 +77,7 @@ Same layout as the inFAMOUS 2 roadmap.
 
 ## Android (experimental)
 
-**Experimental and just starting (begun 2026-12-12).** The port runs on Android, with bugs, on one tablet so far: a Lenovo Idea Tab Pro Gen 2 (Snapdragon 8s Gen 4, Adreno 825 GPU, Android 16). No APK is published: it is built from source, like the Mac version, with your own game files. The target is any arm64 device with Vulkan 1.1 or newer, but no other device has been tried. How it is built, file by file, is in [docs/TECHNICAL.md](docs/TECHNICAL.md#android-experimental).
+**Experimental and just starting (begun 2026-12-12).** The port runs on Android, with bugs, on one tablet so far: a Snapdragon 8s Gen 4 tablet (Adreno 825 GPU, Android 16). No APK is published: it is built from source, like the Mac version, with your own game files. The target is any arm64 device with Vulkan 1.1 or newer, but no other device has been tried. How it is built, file by file, is in [docs/TECHNICAL.md](docs/TECHNICAL.md#android-experimental).
 
 How it works, in short: nothing is lifted again. The C/C++ the Mac build lifts from your disc is compiled with the Android NDK for arm64 into two shared libraries in one APK, `libmain.so` (the 01.00 EBOOT, the front end) and `libgame.so` (the v1.7 `game.self`, the campaign), each run by its own activity in its own process, as the console replaces the whole process at exitspawn. Graphics go through the toolkit's Vulkan backend on the same draw engine the Metal backend uses, so the draw-engine fixes made for the Mac apply; window, input and audio go through SDL2.
 
