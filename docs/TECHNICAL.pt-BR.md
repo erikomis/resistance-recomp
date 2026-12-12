@@ -935,6 +935,13 @@ do join de threads abaixo.
   um programa de vértice e cor com outro sob `DEPTH_FUNC EQUAL`; compilados
   separados, as duas profundidades podem diferir no último bit e o passe EQUAL
   deixa buracos (`PS3RECOMP_SPIRV_INVARIANT=0` desliga).
+- **min/max seguros com NaN** (`rsx_shader_spirv.cpp`): o glslang escreve o
+  `max`/`min`/`saturate` do HLSL como `FMax`/`FMin`/`FClamp` do GLSL.std.450,
+  indefinidos com um operando NaN, e a Adreno repassa o NaN (um alvo HDR depois
+  o converte em branco no tone mapping). Eles são trocados por
+  `NMax`/`NMin`/`NClamp`, as formas IEEE que batem com o D3D, como o caminho
+  MSL troca `fast::` por `precise::` (`PS3RECOMP_SPIRV_NMINMAX=0` mantém as
+  formas F). Conferido com `spirv-val` em 60 módulos do cache do aparelho.
 - **Menos idas e voltas à GPU**: um alvo de cor ou de profundidade novo, e a
   imagem de um snapshot de profundidade, são limpos dentro do lote de draws
   aberto, em vez de uma submissão própria seguida de espera — 4 a 6 esperas por

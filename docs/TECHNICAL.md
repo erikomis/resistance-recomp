@@ -900,6 +900,13 @@ the Mac build is unchanged except for the thread-join fix below.
   program and colour with another under `DEPTH_FUNC EQUAL`; compiled apart,
   the two depths can differ in the last bit and the EQUAL pass leaves holes
   (`PS3RECOMP_SPIRV_INVARIANT=0` turns it off).
+- **NaN-safe min/max** (`rsx_shader_spirv.cpp`): glslang spells HLSL's
+  `max`/`min`/`saturate` as GLSL.std.450 `FMax`/`FMin`/`FClamp`, undefined for
+  a NaN operand, and Adreno passes the NaN on (an HDR target then tone-maps it
+  to white). They are rewritten to `NMax`/`NMin`/`NClamp`, the IEEE forms that
+  match D3D, as the MSL path swaps `fast::` for `precise::`
+  (`PS3RECOMP_SPIRV_NMINMAX=0` keeps the F forms). Checked with `spirv-val` on
+  60 modules from the device's cache.
 - **Fewer GPU round trips**: a new colour or depth target, and a depth
   snapshot's image, are cleared inside the open draw batch instead of a
   submission of their own followed by a wait — 4 to 6 waits a frame on Adreno

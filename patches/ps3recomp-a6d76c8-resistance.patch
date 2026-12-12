@@ -25339,7 +25339,7 @@ index 61cabc3..53ce15e 100644
  }
  
 diff --git a/libs/video/rsx_shader_spirv.cpp b/libs/video/rsx_shader_spirv.cpp
-index 4aa4a17..42fdce6 100644
+index 4aa4a17..e8561f8 100644
 --- a/libs/video/rsx_shader_spirv.cpp
 +++ b/libs/video/rsx_shader_spirv.cpp
 @@ -38,6 +38,9 @@
@@ -25352,7 +25352,7 @@ index 4aa4a17..42fdce6 100644
  #include <string>
  #include <thread>
  #include <unordered_map>
-@@ -62,6 +65,89 @@ bool glslang_ready()
+@@ -62,6 +65,124 @@ bool glslang_ready()
      return true;
  }
  
@@ -25421,6 +25421,13 @@ index 4aa4a17..42fdce6 100644
 +    static int on = -1;
 +    if (on < 0) { const char* e = getenv("PS3RECOMP_SPIRV_INVARIANT"); on = !(e && *e == '0'); }
 +    if (!on || w.size() < 5) return;
++    for (size_t i = 5; i < w.size();) {                                           /* already invariant: leave it */
++        const unsigned op = w[i] & 0xFFFFu, wc = w[i] >> 16;
++        if (!wc || i + wc > w.size()) return;
++        if ((op == 71u && wc == 3 && w[i + 2] == 18u) || (op == 72u && wc == 4 && w[i + 3] == 18u)) return;
++        if (op == 54u) break;
++        i += wc;
++    }
 +    for (size_t i = 5; i < w.size();) {
 +        const unsigned op = w[i] & 0xFFFFu, wc = w[i] >> 16;
 +        if (!wc || i + wc > w.size()) return;
@@ -25439,10 +25446,38 @@ index 4aa4a17..42fdce6 100644
 +    }
 +}
 +
++/* D3D's max/min return the number when one operand is NaN and saturate(NaN)
++ * is 0; the guest programs were written against hardware that never produced
++ * NaN from them. glslang spells them GLSL.std.450 FMax/FMin/FClamp, whose
++ * result is undefined for a NaN operand, and Adreno passes the NaN on: an HDR
++ * target then tone-maps it to white. The MSL path swaps fast:: for precise::
++ * for the same reason (inFAMOUS 2's sky/bloom). NMax/NMin/NClamp are the
++ * IEEE forms. PS3RECOMP_SPIRV_NMINMAX=0 keeps the F forms. */
++void make_minmax_nan_safe(std::vector<unsigned int>& w)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("PS3RECOMP_SPIRV_NMINMAX"); on = !(e && *e == '0'); }
++    if (!on || w.size() < 5) return;
++    unsigned glsl = 0;
++    for (size_t i = 5; i < w.size();) {
++        const unsigned op = w[i] & 0xFFFFu, wc = w[i] >> 16;
++        if (!wc || i + wc > w.size()) return;
++        if (op == 11u && wc >= 3 &&                                   /* OpExtInstImport */
++            !memcmp(&w[i + 2], "GLSL.std.450", 12)) glsl = w[i + 1];
++        if (op == 12u && wc >= 5 && glsl && w[i + 3] == glsl) {      /* OpExtInst */
++            unsigned& inst = w[i + 4];
++            if (inst == 37u) inst = 79u;          /* FMin   -> NMin   */
++            else if (inst == 40u) inst = 80u;     /* FMax   -> NMax   */
++            else if (inst == 43u) inst = 81u;     /* FClamp -> NClamp */
++        }
++        i += wc;
++    }
++}
++
  int translate(const char* hlsl, int stage, std::vector<unsigned int>& spirv,
                char* log, u32 log_size)
  {
-@@ -114,6 +200,10 @@ int translate(const char* hlsl, int stage, std::vector<unsigned int>& spirv,
+@@ -114,6 +235,11 @@ int translate(const char* hlsl, int stage, std::vector<unsigned int>& spirv,
          put_log(log, log_size, "SPIR-V generation", logger.getAllMessages().c_str());
          return -1;
      }
@@ -25450,6 +25485,7 @@ index 4aa4a17..42fdce6 100644
 +    optimize(spirv);
 +#endif
 +    if (lang == EShLangVertex) make_position_invariant(spirv);
++    make_minmax_nan_safe(spirv);
      return 0;
  }
  
