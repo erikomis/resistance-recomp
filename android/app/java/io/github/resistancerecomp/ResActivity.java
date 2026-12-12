@@ -2,6 +2,12 @@ package io.github.resistancerecomp;
 
 import android.content.Intent;
 import android.os.Bundle;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 
@@ -16,6 +22,26 @@ import org.libsdl.app.SDLActivity;
  */
 public class ResActivity extends SDLActivity {
     static final String EXTRA_ENV = "res_env";
+    static final String EXTRA_TOKEN = "res_token";
+
+    /** One-use handoff token, in this app's private storage: only a spawn
+     *  started by this app (spawnPeer) knows it. This activity is exported
+     *  (it is the launcher), so another app could send res_env; without the
+     *  matching token the environment is ignored. */
+    private File tokenFile() { return new File(getFilesDir(), "tmp/spawn_token"); }
+
+    private boolean takeToken(String token) {
+        File f = tokenFile();
+        try {
+            if (token == null || !f.isFile()) return false;
+            byte[] want = Files.readAllBytes(f.toPath());
+            return MessageDigest.isEqual(want, token.getBytes(StandardCharsets.US_ASCII));
+        } catch (Exception e) {
+            return false;
+        } finally {
+            f.delete();
+        }
+    }
 
     /** The recompiled executable this activity runs. */
     protected String gameLibrary() { return "main"; }
@@ -32,6 +58,10 @@ public class ResActivity extends SDLActivity {
         Intent i = getIntent();
         String[] env = i != null ? i.getStringArrayExtra(EXTRA_ENV) : null;
         if (env == null) return new String[0];
+        if (!takeToken(i.getStringExtra(EXTRA_TOKEN))) {
+            android.util.Log.w("Resistance", "spawn environment without a valid token ignored");
+            return new String[0];
+        }
         String[] args = new String[env.length * 2];
         for (int k = 0; k < env.length; k++) {
             args[2 * k] = "--env";
@@ -44,7 +74,20 @@ public class ResActivity extends SDLActivity {
     public void spawnPeer(String target, String[] env) {
         Class<?> cls = "game".equals(target) ? ResGameActivity.class : ResActivity.class;
         Intent i = new Intent(this, cls);
+        byte[] raw = new byte[32];
+        new SecureRandom().nextBytes(raw);
+        StringBuilder token = new StringBuilder();
+        for (byte b : raw) token.append(String.format("%02x", b & 0xff));
+        File f = tokenFile();
+        f.getParentFile().mkdirs();
+        try (FileOutputStream o = new FileOutputStream(f)) {
+            o.write(token.toString().getBytes(StandardCharsets.US_ASCII));
+        } catch (Exception e) {
+            android.util.Log.e("Resistance", "spawn token not written: " + e);
+            return;
+        }
         i.putExtra(EXTRA_ENV, env);
+        i.putExtra(EXTRA_TOKEN, token.toString());
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         startActivity(i);
         overridePendingTransition(0, 0);

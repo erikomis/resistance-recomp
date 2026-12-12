@@ -159,6 +159,18 @@ void res_android_setup(int* argc, char*** argv)
         const std::string k = kv.substr(0, eq), v = kv.substr(eq + 1);
         bool allowed = false;
         for (const char* n : kSpawnVars) allowed |= k == n;
+        /* Defence in depth behind ResActivity's one-use token: bounded
+         * values, a boot path that is one of the two executables exitspawn
+         * hands over, short numeric level/version. */
+        if (allowed && v.size() > 4096) allowed = false;
+        if (allowed && k == "PS3_BOOT_PATH") {
+            const std::string leaf = v.substr(v.find_last_of('/') + 1);
+            allowed = v.compare(0, 5, "/dev_") == 0 && v.find("..") == std::string::npos &&
+                      (leaf == "EBOOT.BIN" || leaf == "game.self");
+        }
+        if (allowed && (k == "RES_LEVEL" || k == "RES_GAME_VERSION"))
+            allowed = !v.empty() && v.size() <= 8 &&
+                      v.find_first_not_of("0123456789") == std::string::npos;
         if (allowed && k == "RES_SPAWN_DATA") {
             char real[PATH_MAX], tmpdir[PATH_MAX];
             const std::string t = s_root + "/tmp";

@@ -976,9 +976,14 @@ do join de threads abaixo.
   interno do app (`filesDir`); stdout e stderr vão por um pipe para o logcat
   (tag `Resistance`) e para `log/<papel>-last.log` (o anterior fica como
   `-prev`). O ambiente do spawn volta do Java como argumentos
-  `--env NOME=valor`; como a activity de entrada é exportada, só os nomes que
-  o exitspawn passa são aceitos, e o arquivo de dados do spawn só se o
-  `realpath` dele estiver dentro do `tmp/` do próprio app. O `env.txt` (um
+  `--env NOME=valor`. Como a activity de entrada é exportada, a `ResActivity`
+  só aceita esse ambiente com um token aleatório de uso único que o
+  `spawnPeer` grava no `tmp/spawn_token` privado do app (outro app não tem
+  como saber); depois só os nomes que o exitspawn passa são aceitos, os
+  valores têm tamanho limitado, o caminho de boot precisa ser um `EBOOT.BIN`
+  ou `game.self` sob `/dev_`, o nível e a versão precisam ser números curtos,
+  e o arquivo de dados do spawn só vale se o `realpath` dele estiver dentro do
+  `tmp/` do próprio app. O `env.txt` (um
   `VAR=valor` por linha) sobrepõe os padrões: as raízes do VFS e dos HDDs, os
   caches de SPIR-V e de pipelines, a proteção de pipelines, os nomes das
   bibliotecas do FFmpeg, a janela Vulkan em tela cheia com os programas do

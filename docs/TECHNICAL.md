@@ -935,9 +935,13 @@ the Mac build is unchanged except for the thread-join fix below.
   the app's internal storage (`filesDir`); stdout and stderr go through a pipe
   to logcat (tag `Resistance`) and to `log/<role>-last.log` (the previous one
   kept as `-prev`). The spawn's environment comes back from Java as
-  `--env NAME=value` arguments; because the launcher activity is exported,
-  only the names exitspawn passes are accepted, and the spawn data file only
-  if its `realpath` is inside the app's own `tmp/`. `env.txt` (one
+  `--env NAME=value` arguments. Because the launcher activity is exported,
+  `ResActivity` takes that environment only with a one-use random token that
+  `spawnPeer` writes to the app's private `tmp/spawn_token` (another app cannot
+  know it); then only the names exitspawn passes are accepted, values are
+  bounded, the boot path must be an `EBOOT.BIN` or `game.self` under `/dev_`,
+  the level and version must be short numbers, and the spawn data file is
+  taken only if its `realpath` is inside the app's own `tmp/`. `env.txt` (one
   `VAR=value` per line) overrides the defaults: the VFS and HDD roots, the
   SPIR-V and pipeline caches, the pipeline guard, FFmpeg's library names, the
   Vulkan window in full screen with the guest's programs, `VK_DRAW_BATCH=1`,
