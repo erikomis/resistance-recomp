@@ -151,6 +151,11 @@ static bool res_want_v17(void)
     return !(v && strcmp(v, "100") == 0);
 }
 
+#ifdef __ANDROID__
+extern "C" void res_android_spawn(const char* target, const char* boot_path,
+                                  const char* argv_list, const char* data_file);
+#endif
+
 static void hle_sys_game_process_exitspawn(ppu_context* ctx)
 {
     const uint32_t path_ea = (uint32_t)ctx->gpr[3];
@@ -198,6 +203,21 @@ static void hle_sys_game_process_exitspawn(ppu_context* ctx)
         }
     }
 
+#ifdef __ANDROID__
+    /* Android: the pair is two libraries in one APK, libmain.so (EBOOT) and
+     * libgame.so (the v1.7 game.self), each in its own Activity and process
+     * (res_android.cpp). Start the other one and end this process. */
+    {
+        const std::string leaf = path.substr(path.find_last_of('/') + 1);
+        const char* target = leaf == "game.self" ? "game" : leaf == "EBOOT.BIN" ? "main" : nullptr;
+        if (!target) {
+            fprintf(stderr, "[exitspawn] android: no library for '%s': exiting\n", path.c_str());
+            fflush(stdout); fflush(stderr);
+            _exit(0);
+        }
+        res_android_spawn(target, path.c_str(), args.c_str(), data_file.c_str());
+    }
+#endif
     /* The other executable of the pair. */
     const std::string exe = res_self_exe();
     const std::string build_root = res_dirname(res_dirname(exe));   /* .../build */

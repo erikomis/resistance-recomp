@@ -177,7 +177,7 @@ elseif(PORT_ENABLE_SPU)
     endif()
 endif()
 
-add_executable(${PROJECT_NAME}
+set(RES_PORT_SOURCES
     main.cpp
     stubs.cpp
     patches.cpp
@@ -188,6 +188,23 @@ add_executable(${PROJECT_NAME}
     ${RECOMP_SOURCES}
     ${SPU_SOURCES}
 )
+if(ANDROID)
+    # Android (experimental, android/): each executable of the pair is a shared
+    # library SDLActivity loads after libSDL2.so and enters through SDL_main:
+    # the EBOOT (front end) is libmain.so, the game.self (campaign) libgame.so,
+    # each in its own Activity and process (exitspawn starts the other one).
+    # res_android.cpp sets up the folders, the environment and the log that
+    # tools/play.sh provides on the Mac; res_touch.cpp is the on-screen pad.
+    set(RES_ANDROID_LIB "main" CACHE STRING "Android library name: main (EBOOT) or game (game.self)")
+    add_library(${PROJECT_NAME} SHARED ${RES_PORT_SOURCES} res_android.cpp res_touch.cpp)
+    set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME ${RES_ANDROID_LIB})
+    target_compile_definitions(${PROJECT_NAME} PRIVATE RES_ANDROID_ROLE="${RES_ANDROID_LIB}")
+    target_link_libraries(${PROJECT_NAME} PRIVATE SDL2::SDL2 log android)
+    # Android 15+ devices may use 16 KB pages: every LOAD segment must be aligned to it.
+    target_link_options(${PROJECT_NAME} PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--gc-sections")
+else()
+    add_executable(${PROJECT_NAME} ${RES_PORT_SOURCES})
+endif()
 
 # The lifted SPU sources use bare #include "spu_context.h". Scope that include
 # directory (and their flags) to those TUs alone: adding it to the whole target
@@ -306,6 +323,11 @@ else()
     set_source_files_properties(${RECOMP_SOURCES} PROPERTIES
         COMPILE_OPTIONS "-w;-ffp-contract=off")
 endif()
+# The NDK puts -g on every compile; on the lifted chunks that multiplies the
+# compiler's memory and the object size for symbols nobody reads (PES port).
+if(ANDROID)
+    set_property(SOURCE ${RECOMP_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "-g0")
+endif()
 
 # ---------------------------------------------------------------------------
 # The window (macOS)
@@ -332,7 +354,9 @@ endif()
 # ---------------------------------------------------------------------------
 # Install
 # ---------------------------------------------------------------------------
-install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION bin)
+if(NOT ANDROID)
+    install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION bin)
+endif()
 if(APPLE)
     install(TARGETS Resistance RUNTIME DESTINATION bin)
 endif()

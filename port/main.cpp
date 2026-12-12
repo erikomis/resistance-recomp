@@ -46,6 +46,8 @@
 #if defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>   /* the main thread's run loop */
 #include <pthread.h>
+#elif defined(__ANDROID__)
+#include <pthread.h>
 #endif
 
 #ifndef _WIN32
@@ -123,7 +125,17 @@ void  objc_autoreleasePoolPop(void* pool);
  * path anywhere else -- the same selection runtime/host/host_posix.c and the
  * toolkit's boot harness make. All three expose the same three entry points,
  * so the frame clock below is backend-agnostic. */
-#if defined(_WIN32)
+#if defined(__ANDROID__) && defined(PS3RECOMP_RSX_VULKAN)
+/* Android: the Vulkan backend (from the PES 2013 port, Adreno-tested) over the
+ * same register-file draw engine the Metal backend runs. */
+extern "C" int  rsx_vulkan_backend_init(uint32_t w, uint32_t h, const char* title);
+extern "C" void rsx_vulkan_backend_present(void);
+extern "C" int  rsx_vulkan_backend_pump_messages(void);
+#  define rsx_backend_init    rsx_vulkan_backend_init
+#  define rsx_backend_present rsx_vulkan_backend_present
+#  define rsx_backend_pump    rsx_vulkan_backend_pump_messages
+#  define RSX_BACKEND_NAME    "Vulkan"
+#elif defined(_WIN32)
 extern "C" int  rsx_d3d12_backend_init(uint32_t w, uint32_t h, const char* title);
 extern "C" void rsx_d3d12_backend_present(void);
 extern "C" int  rsx_d3d12_backend_pump_messages(void);
@@ -672,8 +684,20 @@ static void harness_guest_caller(uint32_t opd, uint64_t a0, uint64_t a1,
     ppu_guest_call(opd, a0, a1, a2, a3, a4, a5, a6, a7);
 }
 
+#ifdef __ANDROID__
+/* SDLActivity enters libmain.so through SDL_main (C linkage). res_android.cpp
+ * makes the folders, the log and the environment tools/play.sh makes on the Mac,
+ * and hands back the argv it would pass. */
+extern "C" int SDL_main(int argc, char** argv);
+void res_android_setup(int* argc, char*** argv);
+#define main SDL_main
+#endif
+
 int main(int argc, char** argv)
 {
+#ifdef __ANDROID__
+    res_android_setup(&argc, &argv);
+#endif
     if (argc < 2) {
         printf("usage: %s <PPU ELF>\n", argv[0]);
         return 2;
@@ -843,6 +867,32 @@ int main(int argc, char** argv)
         pthread_attr_destroy(&attr);
         while (!__atomic_load_n(&ba.done, __ATOMIC_ACQUIRE))
             CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+        pthread_join(th, nullptr);
+        rc = ba.rc;
+    }
+#elif defined(__ANDROID__)
+    /* SDL_main runs on a Java thread with a small stack; lifted code recurses
+     * on the host stack as deep as the guest does. Its own thread, with the
+     * 256 MB every other guest thread gets (mapped, committed as used). */
+    int rc;
+    {
+        struct boot_args { uint32_t entry; uint32_t stack_top; int rc; };
+        static boot_args ba;
+        ba.entry = entry; ba.stack_top = run_stack_top; ba.rc = 0;
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setstacksize(&attr, 256u * 1024u * 1024u);
+        pthread_t th;
+        auto body = [](void* a) -> void* {
+            boot_args* b = (boot_args*)a;
+            b->rc = ppu_run(b->entry, b->stack_top);
+            return nullptr;
+        };
+        if (pthread_create(&th, &attr, body, &ba) != 0) {
+            fprintf(stderr, "[boot] could not start the guest thread\n");
+            return 1;
+        }
+        pthread_attr_destroy(&attr);
         pthread_join(th, nullptr);
         rc = ba.rc;
     }

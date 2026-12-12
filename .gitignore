@@ -107,3 +107,11 @@ pad
 .idea/
 __pycache__/
 *.pyc
+
+# Android (android/): APKs, native libraries and signing keys stay local
+*.apk
+*.aab
+*.so
+*.keystore
+*.jks
+local.properties
