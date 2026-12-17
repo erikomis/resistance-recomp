@@ -928,11 +928,11 @@ the Mac build is unchanged except for the thread-join fix below.
   straight to memory instead of binning; `VK_RP_MERGE_WIDE_MAX` (1) keeps one
   draw per render pass on wide targets; `VK_RP_CLEAR_OP` (1) makes a clear at
   the start of a pass a `LOAD_OP_CLEAR` instead of a load plus
-  `vkCmdClearAttachments`. 0 turns each off. In 12 views over 3 runs where the
-  silhouettes used to show, none did, also with `VK_FORCE_SYSMEM`,
-  `VK_RP_MERGE_WIDE_MAX`, `VK_RP_CLEAR_OP` and `VK_OPT_LAYOUT` all off;
-  `VK_SUB_BATCH_MAX` was on in every run, so it is the likely fix, not yet
-  isolated. Ruled out along the way: UBWC
+  `vkCmdClearAttachments`. 0 turns each off. Checked on the tablet at the
+  same Cheddar Gorge spot and camera path: with all of them (and
+  `VK_OPT_LAYOUT`) off, the white branches and the mosaic came back on the
+  right half of the screen; with only `VK_SUB_BATCH_MAX` on, or with only it
+  off, the views stayed clean. Either side alone avoids the bug; both stay on. Ruled out along the way: UBWC
   compression (`VK_NO_UBWC=1` keeps it off, for testing), 32-bit depth
   (`VK_DEPTH_FORMAT=d24`, Dolphin documents broken D32F clears on Adreno),
   the depth-to-colour copy, the texture re-hash, the software BC decode, the

@@ -963,10 +963,11 @@ do join de threads abaixo.
   tiles; `VK_RP_MERGE_WIDE_MAX` (1) deixa um draw por render pass nos alvos
   largos; `VK_RP_CLEAR_OP` (1) faz de um clear no início do passe um
   `LOAD_OP_CLEAR` em vez de load mais `vkCmdClearAttachments`. 0 desliga cada
-  um. Em 12 vistas em 3 execuções no lugar onde as silhuetas apareciam,
-  nenhuma apareceu, também com `VK_FORCE_SYSMEM`, `VK_RP_MERGE_WIDE_MAX`,
-  `VK_RP_CLEAR_OP` e `VK_OPT_LAYOUT` desligados; o `VK_SUB_BATCH_MAX` ficou
-  ligado em todas, então ele é a correção provável, ainda não isolada.
+  um. Conferido no tablet no mesmo ponto do Cheddar Gorge e com o mesmo
+  trajeto de câmera: com todos eles (e o `VK_OPT_LAYOUT`) desligados, os
+  galhos brancos e o mosaico voltaram na metade direita da tela; só com o
+  `VK_SUB_BATCH_MAX` ligado, ou só com ele desligado, as vistas ficaram
+  limpas. Qualquer um dos lados sozinho evita o bug; os dois ficam ligados.
   Descartados no caminho: a compressão UBWC (`VK_NO_UBWC=1` a deixa
   desligada, para testes), a profundidade de 32 bits (`VK_DEPTH_FORMAT=d24`;
   o Dolphin documenta clears de D32F quebrados na Adreno), a cópia de
