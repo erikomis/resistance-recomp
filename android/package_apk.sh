@@ -6,6 +6,8 @@
 #
 #   android/package_apk.sh            writes build/android/resistance.apk
 #   android/package_apk.sh --install  and installs it on the connected device
+#   RES_ANDROID_GAME_BUILD=...  the campaign's build (default build/android-game, the v1.7
+#                               one; tools/android_apk.sh passes build/android-game100 for 01.00)
 #   RES_APK_PLACEHOLDER=1 ...   Java only, no native libraries: same package and key, so
 #                               push_data.sh (run-as) can copy the game while the libraries build
 #
@@ -28,7 +30,7 @@ BT=$(print -l $SDK/build-tools/*(N/) | tail -1)
 JAR=$(print -l $SDK/platforms/android-*/android.jar(N) | tail -1)
 LLVM=$ANDROID_NDK/toolchains/llvm/prebuilt/darwin-x86_64
 APP=$here/app
-EB=$R/build/android-eboot GB=$R/build/android-game
+EB=$R/build/android-eboot GB=${RES_ANDROID_GAME_BUILD:-$R/build/android-game}
 OUTD=$R/build/android
 
 die() { print -u2 "package: $*"; exit 1; }

@@ -1106,6 +1106,22 @@ On the device (`/data/data/io.github.resistancerecomp/files`): `disc/PS3_GAME`,
 
 ### Building it
 
+**`tools/android_apk.sh`** (and the launcher's Android card, which runs it)
+does all of this on a Mac that has run `tools/install.sh`: `deps` installs the
+toolchain below into `$RES_DEPS/android` (every download pinned and checked
+against its SHA-256: the NDK, build-tools, platform and platform-tools zips
+from `dl.google.com`, the ones the SDK's own `repository2-3.xml` lists, whose
+SHA-1 they matched; Eclipse Temurin 17 from Adoptium; the SDL2, glslang,
+SPIRV-Tools, SPIRV-Headers and FFmpeg 9.0.2 sources, FFmpeg then cross-built
+with the configuration below), only with `RES_ANDROID_SDK_LICENSE=accept`
+(the launcher's license box); `build` runs `android/build.sh eboot` and `game`
+(or `game100`, the 01.00 campaign, when the Mac build has no v1.7 one; not yet
+tested on a device) and `android/package_apk.sh`; `install`, `push-game`
+(`elf` and `disc`) and `push-saves` (`data`) go through adb. The launcher's
+card (`start_android`, `android_status` in `lib.rs`) streams it as
+`android-line` / `android-exit`. The APK is never published: it is the game's
+code, made on the player's Mac from the player's disc.
+
 What it was built with: Android NDK r30, SDL 2.32.10, glslang 15.4.0 with
 SPIRV-Tools and SPIRV-Headers at the commits its `known_good.json` names, and
 FFmpeg 9.1 from the official ffmpeg.org tarball (SHA-256 checked), configured

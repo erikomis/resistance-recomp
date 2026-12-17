@@ -12,7 +12,8 @@
 // shows those states instead; { oldBuild: true } is a build from before the
 // keyboard/mouse, filters and window modes, { patches: true } one that has the
 // 60 fps / FOV patches, { appUpdate: true } a newer launcher on offer and
-// { updatedFrom: true } the start after an update (rebuild offered).
+// { updatedFrom: true } the start after an update (rebuild offered);
+// { androidApk: true } the Android card with an APK built and a device on USB.
 (() => {
   const flags = window.__UI_MOCK__ || {};
   const home = "/Users/player";
@@ -113,6 +114,10 @@
     save_input_map: () => `${data}/input.toml`,
     reset_input_map: () => null,
     list_screens: () => ["Built-in Retina Display", "LG ULTRAFINE"],
+    android_status: () => ({
+      supported: true, deps: !!flags.androidApk, apk: flags.androidApk ? `${root}/build/android/resistance.apk` : null,
+      campaign: "v17", lift: !flags.noBuilds, device: flags.androidApk ? "ready" : "none", app: !!flags.androidApk,
+    }),
     list_mods: () => ({
       dir: `${data}/mods`, dumpDir: `${data}/texture-dump`,
       packs: [{ name: "HD Chimera", textures: 214, description: "Sharper Chimeran armour" }, { name: "Clean HUD", textures: 12, description: "" }],

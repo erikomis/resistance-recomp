@@ -6,6 +6,8 @@
 #
 #   android/build.sh eboot      build/android-eboot/port/libmain.so  (EBOOT, front end)
 #   android/build.sh game       build/android-game/port/libgame.so   (v1.7 game.self, campaign)
+#   android/build.sh game100    build/android-game100/port/libgame.so (01.00 game.self, when
+#                               the Mac build has no v1.7 one; not yet tested on a device)
 #   ... <variant> --configure   configure only
 #   BUILD_TARGET=ps3recomp_runtime ...   build just that target
 #   BUILD_JOBS=n                parallel compiles (default 4)
@@ -31,7 +33,8 @@ variant=${1:-eboot}; shift 2>/dev/null
 case $variant in
     eboot) RECOMP=$R/recompiled/BCUS98107;                 SPU=$R/port/spu;     LIB=main ;;
     game)  RECOMP=$R/recompiled/BCUS98107/game_module_v17; SPU=$R/port/spu_v17; LIB=game ;;
-    *) print -u2 "usage: $0 eboot|game [--configure]"; exit 2 ;;
+    game100) RECOMP=$R/recompiled/BCUS98107/game_module;   SPU=$R/port/spu;     LIB=game ;;
+    *) print -u2 "usage: $0 eboot|game|game100 [--configure]"; exit 2 ;;
 esac
 ABUILD=${RES_ANDROID_BUILD:-$R/build/android-$variant}
 LOCK=$R/build/android.lock

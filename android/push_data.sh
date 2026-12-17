@@ -10,8 +10,10 @@
 #
 # The EBOOT is the 01.00 one (game/BCUS98107/EBOOT.elf) and the campaign the
 # v1.7 game.self (game/BCUS98107/modules_v17/game.elf, tools/v17/regen_v17.sh):
-# the same decrypted files the Mac build lifted. RES_GAME, RES_ISO and
-# RES_MOUNT override where they are read from.
+# the same decrypted files the Mac build lifted. RES_GAME, RES_GAME_ELF (the
+# campaign's ELF; tools/android_apk.sh passes the 01.00 one when the Mac build
+# has no v1.7), RES_ISO and RES_MOUNT (else PS3_VFS_ROOT, the mounted disc the
+# launcher found) override where they are read from.
 #
 # Layout on the device: see port/res_android.cpp.
 export PATH=/opt/homebrew/bin:$PATH
@@ -20,7 +22,7 @@ PKG=io.github.resistancerecomp
 G=${RES_GAME:-$R/game/BCUS98107}
 DATA="$HOME/Library/Application Support/resistance-recomp"
 ISO=${RES_ISO:-$(print -l $R/*.iso(N) | head -1)}
-MNT=${RES_MOUNT:-/Volumes/RESISTANCE_1}
+MNT=${RES_MOUNT:-${PS3_VFS_ROOT:-/Volumes/RESISTANCE_1}}
 parts=(${@:-elf data disc})
 
 die() { print -u2 "push: $*"; exit 1; }
@@ -42,7 +44,7 @@ echo "push: device has $((free_kb / 1024 / 1024)) GB free in /data"
 for p in $parts; do
     case $p in
     elf)
-        tmp=$(mktemp -d); cp "$G/EBOOT.elf" "$tmp/EBOOT.elf"; cp "$G/modules_v17/game.elf" "$tmp/game.elf"
+        tmp=$(mktemp -d); cp "$G/EBOOT.elf" "$tmp/EBOOT.elf"; cp "${RES_GAME_ELF:-$G/modules_v17/game.elf}" "$tmp/game.elf"
         send "$tmp" elf EBOOT.elf game.elf; rm -rf "$tmp" ;;
     data)
         [ -d "$DATA/dev_hdd0" ] && send "$DATA" . dev_hdd0 dev_hdd1

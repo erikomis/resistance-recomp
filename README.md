@@ -283,14 +283,34 @@ the v1.7 campaign and the environment variables are in
 > rendering glitches on Vulkan (white silhouettes and a rock mosaic now have
 > Adreno workarounds, not yet checked on every level), under 30 fps in heavy
 > gameplay, a physics hang whose fix is being verified, touch controls new and
-> barely tested. No APK is published.
+> barely tested. No APK is published: the APK is the game's own code, so it
+> is made on your Mac from your disc.
 
 The same code the Mac build lifts from your disc, compiled for arm64 Android
 with the toolkit's Vulkan backend (from the author's
-[PES 2013 port](https://github.com/erikomis/pes2013-recomp)). You need a Mac
-that has built the port and the v1.7 campaign, the Android SDK and NDK, SDL2
-and glslang sources, FFmpeg built for Android, and a device with USB
-debugging:
+[PES 2013 port](https://github.com/erikomis/pes2013-recomp)).
+
+**With the launcher (launcher 0.5.0 or newer):** install the game on the Mac
+first (Home > Install the game), then Advanced > Install / rebuild >
+**Android**: accept the Android SDK License Agreement, **Build the APK** (the
+first time it downloads the Android toolchain, about 2 GB, every file checked
+against its SHA-256, and compiles for a long while), connect the device with
+USB debugging on, **Install on the device**, then **Copy the game to the
+device** (your decrypted executables and the disc, about 18 GB) and, if you
+want your Mac progress there, **Copy the saves from the Mac**.
+
+**From a terminal**, the same steps:
+
+```sh
+tools/install.sh                                     # the Mac install, if not done
+RES_ANDROID_SDK_LICENSE=accept tools/android_apk.sh build   # -> build/android/resistance.apk
+tools/android_apk.sh install                         # adb install
+tools/android_apk.sh push-game                       # executables and disc, over adb
+tools/android_apk.sh push-saves                      # optional: replaces the device's saves
+```
+
+With your own Android SDK, NDK, SDL2/glslang sources and FFmpeg for Android,
+the lower-level scripts it calls also work on their own:
 
 ```sh
 export ANDROID_HOME=<Android SDK> ANDROID_NDK=<NDK r30>

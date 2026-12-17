@@ -300,9 +300,30 @@ ambiente estão em
 O mesmo código que o build de Mac traduz a partir do seu disco, compilado para
 Android arm64 com o backend Vulkan do toolkit (vindo do
 [port de PES 2013](https://github.com/erikomis/pes2013-recomp) do mesmo autor).
-Você precisa de um Mac que já compilou o port e a campanha v1.7, do Android SDK
-e NDK, dos fontes do SDL2 e do glslang, do FFmpeg compilado para Android e de
-um aparelho com depuração USB:
+
+**Pelo launcher (launcher 0.5.0 ou mais novo):** instale o jogo no Mac
+primeiro (Início > Instalar o jogo), depois Avançado > Instalar / recompilar >
+**Android**: aceite o contrato de licença do Android SDK, **Montar o APK** (da
+primeira vez ele baixa as ferramentas do Android, uns 2 GB, cada arquivo
+conferido pelo SHA-256, e compila por bastante tempo), conecte o aparelho com
+a depuração USB ligada, **Instalar no aparelho**, depois **Copiar o jogo para
+o aparelho** (os seus executáveis descriptografados e o disco, uns 18 GB) e,
+se quiser o seu progresso do Mac lá, **Copiar os saves do Mac**. Nenhum APK é
+publicado: o APK é o próprio código do jogo, então ele é feito no seu Mac a
+partir do seu disco.
+
+**Pelo terminal**, os mesmos passos:
+
+```sh
+tools/install.sh                                     # a instalação no Mac, se não foi feita
+RES_ANDROID_SDK_LICENSE=accept tools/android_apk.sh build   # -> build/android/resistance.apk
+tools/android_apk.sh install                         # adb install
+tools/android_apk.sh push-game                       # executáveis e disco, por adb
+tools/android_apk.sh push-saves                      # opcional: substitui os saves do aparelho
+```
+
+Com o seu próprio Android SDK e NDK, fontes do SDL2 e do glslang e FFmpeg para
+Android, os scripts de baixo nível que ele chama também funcionam sozinhos:
 
 ```sh
 export ANDROID_HOME=<Android SDK> ANDROID_NDK=<NDK r30>
