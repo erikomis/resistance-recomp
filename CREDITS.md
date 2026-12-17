@@ -106,6 +106,13 @@ v0.17.0 or to this port), with their authors kept in the patch headers:
   `SDLActivity` (zlib), glslang and SPIRV-Tools (built into the app), and
   FFmpeg (LGPL, built as shared libraries from the ffmpeg.org release, decoders
   only; a self-built APK carries `libavcodec.so` and `libavutil.so`).
+- [dod3-recomp](https://github.com/soyjxck/dod3-recomp) (MIT, Copyright (c)
+  2026 soyjxck and the dod3-recomp contributors) — the ADPF performance-hint
+  session in `port/res_android.cpp` is adapted from its
+  `src/os/android/adpf.cpp`, and the Adreno clock hold follows it and
+  [libadrenotools](https://github.com/bylaws/libadrenotools) (BSD-2-Clause).
+- [Dolphin](https://dolphin-emu.org/)'s driver-bug notes (32-bit depth clears
+  on Adreno), behind the `VK_DEPTH_FORMAT=d24` test switch.
 
 ## Game
 

@@ -37,6 +37,20 @@ extern "C" uint64_t host_monotonic_ns(void);
 
 namespace {
 
+#if defined(__ANDROID__) && defined(__aarch64__)
+uint64_t g_cnt_mult = 0;   /* fixed-point (ns << 24) / cntfrq_el0 */
+static inline uint64_t spin_now_ns()
+{
+    uint64_t v;
+    __asm__ volatile("mrs %0, cntvct_el0" : "=r"(v));
+    if (__builtin_expect(g_cnt_mult != 0, 1))
+        return (uint64_t)(((__uint128_t)v * g_cnt_mult) >> 24);
+    return host_monotonic_ns();
+}
+#else
+static inline uint64_t spin_now_ns() { return host_monotonic_ns(); }
+#endif
+
 int      g_sleep_us = -1;
 uint64_t g_after;
 uint64_t g_gap;
@@ -51,6 +65,11 @@ Stats g_st;
 
 void init()
 {
+#if defined(__ANDROID__) && defined(__aarch64__)
+    uint64_t freq = 0;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
+    if (freq > 0) g_cnt_mult = (uint64_t)(((__uint128_t)1000000000ull << 24) / freq);
+#endif
     const char* e = getenv("RES_SPIN_SLEEP_US"); g_sleep_us = e ? atoi(e) : 20;
     if (g_sleep_us < 0) g_sleep_us = 0;
     e = getenv("RES_SPIN_AFTER_US"); g_after = (e ? (uint64_t)atoll(e) : 200u) * 1000u;
@@ -94,7 +113,7 @@ extern "C" void res_spin_pause(ppu_context*)
     static thread_local uint64_t t_start, t_last;
     static thread_local unsigned t_streak;
 
-    uint64_t now = host_monotonic_ns();
+    uint64_t now = spin_now_ns();
     if (t_last && now - t_last < g_gap) {
         ++t_streak;
     } else {
@@ -105,7 +124,7 @@ extern "C" void res_spin_pause(ppu_context*)
     if (g_sleep_us > 0 && now - t_start >= g_after) {
         struct timespec ts = { 0, (long)g_sleep_us * 1000L };
         nanosleep(&ts, nullptr);
-        const uint64_t after = host_monotonic_ns();
+        const uint64_t after = spin_now_ns();
         if (g_stats) { g_st.sleep_ns += after - now; g_st.slept++; }
         now = after;
     }

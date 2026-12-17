@@ -25,17 +25,26 @@
 
 #include <SDL2/SDL.h>
 #include <android/log.h>
+#include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <jni.h>
 #include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <sys/ioctl.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
+#include <atomic>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -106,6 +115,279 @@ static bool exists(const std::string& p)
 {
     struct stat st;
     return stat(p.c_str(), &st) == 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * Adreno Turbo (/dev/kgsl-3d0 KGSL_PROP_PWRCTRL)
+ * After libadrenotools (BSD-2-Clause) and soyjxck/dod3-recomp (MIT): holds Qualcomm Adreno
+ * clocks at max while foregrounded so the governor does not droop between
+ * submits, and restores normal power control on background or exit.
+ * -----------------------------------------------------------------------*/
+#define RES_KGSL_IOC_TYPE      0x09
+#define RES_KGSL_PROP_PWRCTRL  0xE
+struct res_kgsl_prop {
+    unsigned int type;
+    void* value;
+    size_t sizebytes;
+};
+#define RES_IOCTL_KGSL_SETPROPERTY _IOW(RES_KGSL_IOC_TYPE, 0x32, struct res_kgsl_prop)
+
+static std::atomic<int> s_turbo_active{0};
+
+extern "C" void res_android_set_turbo(int enable)
+{
+    const char* e = getenv("RES_ADRENO_TURBO");
+    if (enable && e && (strcmp(e, "0") == 0 || strcasecmp(e, "off") == 0)) return;
+    int fd = open("/dev/kgsl-3d0", O_RDWR | O_CLOEXEC);
+    if (fd < 0) return;
+    uint32_t pwrctrl = enable ? 0u : 1u;   /* 0 = disable idle power control (max clocks) */
+    struct res_kgsl_prop prop = { RES_KGSL_PROP_PWRCTRL, &pwrctrl, sizeof(pwrctrl) };
+    int rc = ioctl(fd, RES_IOCTL_KGSL_SETPROPERTY, &prop);
+    close(fd);
+    if (rc == 0) {
+        int prev = s_turbo_active.exchange(enable ? 1 : 0, std::memory_order_acq_rel);
+        if (prev != (enable ? 1 : 0))
+            printf("[android] Adreno Turbo %s (kgsl pwrctrl=%u)\n",
+                   enable ? "ON" : "OFF", (unsigned)pwrctrl);
+    }
+}
+
+/* ---------------------------------------------------------------------------
+ * Android Dynamic Performance Framework (ADPF / APerformanceHintManager)
+ * Adapted from soyjxck/dod3-recomp (src/os/android/adpf.cpp; MIT,
+ * Copyright (c) 2026 soyjxck and the dod3-recomp contributors): dynamically
+ * resolves API 33/34 symbols from libandroid.so so NDK builds targeting older
+ * API levels link cleanly and Android 13-16 devices get full CPU scheduling
+ * hints for PPU, RSX, and SPU threads.
+ * -----------------------------------------------------------------------*/
+struct APerformanceHintManager;
+struct APerformanceHintSession;
+
+namespace {
+
+constexpr int kAdpfMaxTids = 32;
+constexpr int64_t kAdpfMinActualNs = 100000LL;
+constexpr int64_t kAdpfMaxActualNs = 250000000LL;
+
+struct AdpfApi {
+    APerformanceHintManager* (*getManager)(void) = nullptr;
+    APerformanceHintSession* (*createSession)(APerformanceHintManager*, const int32_t*, size_t, int64_t) = nullptr;
+    int64_t (*getPreferredUpdateRateNanos)(APerformanceHintManager*) = nullptr;
+    int (*updateTargetWorkDuration)(APerformanceHintSession*, int64_t) = nullptr;
+    int (*reportActualWorkDuration)(APerformanceHintSession*, int64_t) = nullptr;
+    void (*closeSession)(APerformanceHintSession*) = nullptr;
+    int (*setThreads)(APerformanceHintSession*, const pid_t*, size_t) = nullptr;
+};
+
+std::mutex s_adpf_mu;
+void* s_adpf_lib = nullptr;
+AdpfApi s_adpf_api;
+APerformanceHintManager* s_adpf_mgr = nullptr;
+APerformanceHintSession* s_adpf_sess = nullptr;
+bool s_adpf_init_tried = false;
+bool s_adpf_shutdown = false;
+int32_t s_adpf_tids[kAdpfMaxTids];
+int s_adpf_num_tids = 0;
+int64_t s_adpf_pref_rate_ns = 0;
+int64_t s_adpf_last_target_ns = 0;
+int64_t s_adpf_last_report_ns = 0;
+int64_t s_adpf_pending_max_ns = 0;
+
+int64_t adpf_mono_ns()
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
+}
+
+void adpf_prune_dead_locked()
+{
+    const pid_t pid = getpid();
+    int keep = 0;
+    for (int i = 0; i < s_adpf_num_tids; i++) {
+        if (s_adpf_tids[i] > 0 && syscall(SYS_tgkill, pid, (pid_t)s_adpf_tids[i], 0) == 0)
+            s_adpf_tids[keep++] = s_adpf_tids[i];
+    }
+    s_adpf_num_tids = keep;
+}
+
+int adpf_set_threads_locked()
+{
+    adpf_prune_dead_locked();
+    if (s_adpf_num_tids <= 0) return 0;
+    pid_t pids[kAdpfMaxTids];
+    for (int i = 0; i < s_adpf_num_tids; i++) pids[i] = (pid_t)s_adpf_tids[i];
+    int rc = s_adpf_api.setThreads(s_adpf_sess, pids, (size_t)s_adpf_num_tids);
+    if (rc != 0) {
+        adpf_prune_dead_locked();
+        if (s_adpf_num_tids <= 0) return 0;
+        for (int i = 0; i < s_adpf_num_tids; i++) pids[i] = (pid_t)s_adpf_tids[i];
+        rc = s_adpf_api.setThreads(s_adpf_sess, pids, (size_t)s_adpf_num_tids);
+    }
+    return rc;
+}
+
+void adpf_close_stale_locked(const char* op, int rc)
+{
+    fprintf(stderr, "[adpf] %s failed (%d); closing stale session\n", op, rc);
+    if (s_adpf_sess && s_adpf_api.closeSession) s_adpf_api.closeSession(s_adpf_sess);
+    s_adpf_sess = nullptr;
+    s_adpf_last_target_ns = 0;
+    s_adpf_last_report_ns = 0;
+    s_adpf_pending_max_ns = 0;
+}
+
+void adpf_init_locked()
+{
+    s_adpf_init_tried = true;
+    const char* e = getenv("RES_ADPF");
+    if (e && (strcmp(e, "0") == 0 || strcasecmp(e, "off") == 0)) {
+        fprintf(stderr, "[adpf] disabled (RES_ADPF=%s)\n", e);
+        return;
+    }
+    s_adpf_lib = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
+    if (!s_adpf_lib) return;
+    s_adpf_api.getManager = reinterpret_cast<decltype(s_adpf_api.getManager)>(
+        dlsym(s_adpf_lib, "APerformanceHint_getManager"));
+    s_adpf_api.createSession = reinterpret_cast<decltype(s_adpf_api.createSession)>(
+        dlsym(s_adpf_lib, "APerformanceHint_createSession"));
+    s_adpf_api.getPreferredUpdateRateNanos = reinterpret_cast<decltype(s_adpf_api.getPreferredUpdateRateNanos)>(
+        dlsym(s_adpf_lib, "APerformanceHint_getPreferredUpdateRateNanos"));
+    s_adpf_api.updateTargetWorkDuration = reinterpret_cast<decltype(s_adpf_api.updateTargetWorkDuration)>(
+        dlsym(s_adpf_lib, "APerformanceHint_updateTargetWorkDuration"));
+    s_adpf_api.reportActualWorkDuration = reinterpret_cast<decltype(s_adpf_api.reportActualWorkDuration)>(
+        dlsym(s_adpf_lib, "APerformanceHint_reportActualWorkDuration"));
+    s_adpf_api.closeSession = reinterpret_cast<decltype(s_adpf_api.closeSession)>(
+        dlsym(s_adpf_lib, "APerformanceHint_closeSession"));
+    s_adpf_api.setThreads = reinterpret_cast<decltype(s_adpf_api.setThreads)>(
+        dlsym(s_adpf_lib, "APerformanceHint_setThreads"));
+    if (!s_adpf_api.getManager || !s_adpf_api.createSession || !s_adpf_api.getPreferredUpdateRateNanos ||
+        !s_adpf_api.updateTargetWorkDuration || !s_adpf_api.reportActualWorkDuration || !s_adpf_api.closeSession) {
+        dlclose(s_adpf_lib); s_adpf_lib = nullptr; s_adpf_api = {};
+        return;
+    }
+    s_adpf_mgr = s_adpf_api.getManager();
+    if (!s_adpf_mgr) {
+        dlclose(s_adpf_lib); s_adpf_lib = nullptr; s_adpf_api = {};
+        return;
+    }
+    s_adpf_pref_rate_ns = s_adpf_api.getPreferredUpdateRateNanos(s_adpf_mgr);
+}
+
+}  // namespace
+
+extern "C" void ps3_android_adpf_register_thread(int32_t tid)
+{
+    if (tid <= 0) return;
+    std::lock_guard<std::mutex> lk(s_adpf_mu);
+    if (s_adpf_shutdown) return;
+    for (int i = 0; i < s_adpf_num_tids; i++)
+        if (s_adpf_tids[i] == tid) return;
+    if (s_adpf_num_tids >= kAdpfMaxTids) {
+        adpf_prune_dead_locked();
+        if (s_adpf_num_tids >= kAdpfMaxTids) return;
+    }
+    s_adpf_tids[s_adpf_num_tids++] = tid;
+    if (s_adpf_sess && s_adpf_api.setThreads)
+        adpf_set_threads_locked();
+}
+
+extern "C" void ps3_android_adpf_frame(int64_t target_ns, int64_t actual_ns)
+{
+    std::lock_guard<std::mutex> lk(s_adpf_mu);
+    if (s_adpf_shutdown) return;
+    if (!s_adpf_init_tried) adpf_init_locked();
+    if (!s_adpf_mgr) return;
+    if (target_ns <= 0) target_ns = 28000000LL;
+    if (!s_adpf_sess) {
+        adpf_prune_dead_locked();
+        if (s_adpf_num_tids <= 0) return;
+        s_adpf_sess = s_adpf_api.createSession(s_adpf_mgr, s_adpf_tids, (size_t)s_adpf_num_tids, target_ns);
+        if (!s_adpf_sess) {
+            adpf_prune_dead_locked();
+            if (s_adpf_num_tids <= 0) return;
+            s_adpf_sess = s_adpf_api.createSession(s_adpf_mgr, s_adpf_tids, (size_t)s_adpf_num_tids, target_ns);
+        }
+        if (!s_adpf_sess) {
+            fprintf(stderr, "[adpf] createSession failed for %d threads\n", s_adpf_num_tids);
+            s_adpf_mgr = nullptr;
+            dlclose(s_adpf_lib); s_adpf_lib = nullptr; s_adpf_api = {};
+            return;
+        }
+        s_adpf_last_target_ns = target_ns;
+        s_adpf_last_report_ns = 0;
+        s_adpf_pending_max_ns = 0;
+        fprintf(stderr, "[adpf] session started (%d threads, target %.2f ms, setThreads %s, rate %lld ns)\n",
+                s_adpf_num_tids, (double)target_ns / 1e6,
+                s_adpf_api.setThreads ? "yes" : "no", (long long)s_adpf_pref_rate_ns);
+    }
+    if (target_ns != s_adpf_last_target_ns) {
+        int rc = s_adpf_api.updateTargetWorkDuration(s_adpf_sess, target_ns);
+        if (rc != 0) { adpf_close_stale_locked("updateTargetWorkDuration", rc); return; }
+        s_adpf_last_target_ns = target_ns;
+    }
+    if (actual_ns < kAdpfMinActualNs) actual_ns = kAdpfMinActualNs;
+    else if (actual_ns > kAdpfMaxActualNs) actual_ns = kAdpfMaxActualNs;
+    const int64_t now_ns = adpf_mono_ns();
+    if (s_adpf_pref_rate_ns > 0 && s_adpf_last_report_ns > 0) {
+        const int64_t min_interval = (s_adpf_pref_rate_ns * 3) / 4;
+        if (now_ns - s_adpf_last_report_ns < min_interval) {
+            if (actual_ns > s_adpf_pending_max_ns) s_adpf_pending_max_ns = actual_ns;
+            return;
+        }
+    }
+    if (s_adpf_pending_max_ns > actual_ns) actual_ns = s_adpf_pending_max_ns;
+    s_adpf_pending_max_ns = 0;
+    int rc = s_adpf_api.reportActualWorkDuration(s_adpf_sess, actual_ns);
+    if (rc != 0) { adpf_close_stale_locked("reportActualWorkDuration", rc); return; }
+    s_adpf_last_report_ns = now_ns;
+}
+
+extern "C" void ps3_android_adpf_reset_clock(void)
+{
+    std::lock_guard<std::mutex> lk(s_adpf_mu);
+    s_adpf_last_target_ns = 0;
+    s_adpf_last_report_ns = 0;
+    s_adpf_pending_max_ns = 0;
+}
+
+extern "C" void ps3_android_adpf_shutdown(void)
+{
+    std::lock_guard<std::mutex> lk(s_adpf_mu);
+    if (s_adpf_shutdown) return;
+    s_adpf_shutdown = true;
+    if (s_adpf_sess && s_adpf_api.closeSession) {
+        s_adpf_api.closeSession(s_adpf_sess);
+        s_adpf_sess = nullptr;
+    }
+    s_adpf_mgr = nullptr;
+    s_adpf_api = {};
+    if (s_adpf_lib) { dlclose(s_adpf_lib); s_adpf_lib = nullptr; }
+}
+
+static void android_perf_atexit(void)
+{
+    res_android_set_turbo(0);
+    ps3_android_adpf_shutdown();
+}
+
+static int android_lifecycle_watch(void*, SDL_Event* ev)
+{
+    if (!ev) return 1;
+    switch (ev->type) {
+    case SDL_APP_WILLENTERBACKGROUND:
+    case SDL_APP_TERMINATING:
+        res_android_set_turbo(0);
+        ps3_android_adpf_reset_clock();
+        break;
+    case SDL_APP_DIDENTERFOREGROUND:
+        res_android_set_turbo(1);
+        ps3_android_adpf_reset_clock();
+        break;
+    default:
+        break;
+    }
+    return 1;
 }
 
 static void set_default(const char* name, const std::string& value)
@@ -222,6 +504,20 @@ void res_android_setup(int* argc, char*** argv)
     set_default("PS3RECOMP_VK_GUEST_PROGRAMS", "1");
     /* Draws recorded into one command buffer and submitted together. */
     set_default("VK_DRAW_BATCH", "1");
+    /* Presents from their own thread; textures that keep rehashing the same
+     * contents are checked less often. */
+    set_default("PS3RECOMP_RSX_PRESENT_THREAD", "1");
+    set_default("PS3RECOMP_ENG_TEXHASH_BACKOFF", "3");
+    /* 120 Hz vblank + real-time timesteps (RES_UNLOCK_FPS=1) paired with our
+     * 30.0 FPS frame pacer (RES_FPS_CAP=30) keeps gameplay locked at 30 FPS
+     * without halving to 20 FPS when a frame occasionally crosses 33.3 ms. */
+    set_default("RES_UNLOCK_FPS", "1");
+    set_default("RES_FPS_CAP", "30");
+    set_default("PS3_FRAMECLOCK_US", "500");
+    /* Adreno clocks held up while in front, and Android's performance hints
+     * (ADPF) for the PPU, RSX and SPU threads; 0 turns either off. */
+    set_default("RES_ADRENO_TURBO", "1");
+    set_default("RES_ADPF", "1");
     /* Carried over from the PES port's defaults; this toolkit does not read it. */
     set_default("SPU_MFC_LOOKUP_CACHE", "1");
     /* The WWS job manager's stale descriptor copy (spu_channels.c) hangs
@@ -237,6 +533,12 @@ void res_android_setup(int* argc, char*** argv)
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
     /* The tablet's accelerometer is not a pad: SDL would list it as joystick 0. */
     SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
+
+    prctl(PR_SET_TIMERSLACK, 1000UL, 0, 0, 0);
+    ps3_android_adpf_register_thread((int32_t)syscall(SYS_gettid));
+    res_android_set_turbo(1);
+    std::atexit(android_perf_atexit);
+    SDL_AddEventWatch(android_lifecycle_watch, nullptr);
 
     static std::string elf = r + (strcmp(RES_ANDROID_ROLE, "game") == 0 ? "/elf/game.elf" : "/elf/EBOOT.elf");
     if (const char* e = getenv("RES_ELF"); e && *e) elf = e;
@@ -286,6 +588,8 @@ extern "C" void res_android_spawn(const char* target, const char* boot_path,
     }
     fprintf(stderr, "[exitspawn] android: %s the %s activity\n", ok ? "started" : "could NOT start", target);
     fflush(stdout); fflush(stderr);
+    ps3_android_adpf_shutdown();
+    if (!ok) res_android_set_turbo(0);
     /* Let the activity manager take the intent before the process goes. */
     struct timespec ts = { 0, 600 * 1000 * 1000 };
     nanosleep(&ts, nullptr);

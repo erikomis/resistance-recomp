@@ -25,6 +25,19 @@ std::atomic<uint32_t> s_buttons{0};
 std::atomic<int16_t>  s_axes[SDL_CONTROLLER_AXIS_MAX];
 std::atomic<int>      s_instance{-1};   /* SDL_JoystickID while attached */
 
+/* SDL's virtual game-controller mapping scales trigger axes linearly from
+ * [-32768, 32767] to [0, 32767]: resting triggers MUST sit at -32768, not 0,
+ * or SDL_GameControllerGetAxis reports +16384 (half-pulled, past cellPad's
+ * press threshold) and L2/R2 stay stuck held down permanently. */
+void reset_axes()
+{
+    for (int a = 0; a < SDL_CONTROLLER_AXIS_MAX; a++) {
+        const int16_t rest = (a == SDL_CONTROLLER_AXIS_TRIGGERLEFT ||
+                              a == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) ? -32768 : 0;
+        s_axes[a].store(rest);
+    }
+}
+
 void SDLCALL touch_update(void*)
 {
     const int id = s_instance.load();
@@ -57,6 +70,8 @@ JNIEXPORT jint JNICALL Java_io_github_resistancerecomp_TouchPad_nativeAttach(JNI
 {
     if (s_instance.load() >= 0) return 1;
     if (!SDL_WasInit(SDL_INIT_GAMECONTROLLER)) return 0;
+    s_buttons.store(0);
+    reset_axes();
     SDL_VirtualJoystickDesc d;
     SDL_zero(d);
     d.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
@@ -84,7 +99,7 @@ JNIEXPORT void JNICALL Java_io_github_resistancerecomp_TouchPad_nativeDetach(JNI
 {
     const int idx = touch_device_index();
     s_buttons.store(0);
-    for (auto& a : s_axes) a.store(0);
+    reset_axes();
     if (idx >= 0) SDL_JoystickDetachVirtual(idx);
     if (s_instance.exchange(-1) >= 0) fprintf(stderr, "[touch] on-screen controller detached\n");
 }
@@ -93,12 +108,19 @@ JNIEXPORT void JNICALL Java_io_github_resistancerecomp_TouchPad_nativeState(
     JNIEnv*, jclass, jint buttons, jint lx, jint ly, jint rx, jint ry, jint l2, jint r2)
 {
     auto clamp = [](jint v, int lo) { return (int16_t)(v < lo ? lo : v > 32767 ? 32767 : v); };
+    /* TouchPad sends triggers in [0, 32767]; map into SDL's [-32768, 32767]
+     * raw joystick range so 0 = fully released and 32767 = fully pulled. */
+    auto trig = [](jint v) -> int16_t {
+        if (v <= 0) return -32768;
+        if (v >= 32767) return 32767;
+        return (int16_t)(v * 2 - 32768);
+    };
     s_axes[SDL_CONTROLLER_AXIS_LEFTX].store(clamp(lx, -32768));
     s_axes[SDL_CONTROLLER_AXIS_LEFTY].store(clamp(ly, -32768));
     s_axes[SDL_CONTROLLER_AXIS_RIGHTX].store(clamp(rx, -32768));
     s_axes[SDL_CONTROLLER_AXIS_RIGHTY].store(clamp(ry, -32768));
-    s_axes[SDL_CONTROLLER_AXIS_TRIGGERLEFT].store(clamp(l2, 0));
-    s_axes[SDL_CONTROLLER_AXIS_TRIGGERRIGHT].store(clamp(r2, 0));
+    s_axes[SDL_CONTROLLER_AXIS_TRIGGERLEFT].store(trig(l2));
+    s_axes[SDL_CONTROLLER_AXIS_TRIGGERRIGHT].store(trig(r2));
     s_buttons.store((uint32_t)buttons);
 }
 

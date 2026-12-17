@@ -860,10 +860,11 @@ própria janela).
 roda num aparelho só, um tablet com Snapdragon 8s Gen 4
 (Adreno 825, Android 16): tela de título, menus, vídeos com legendas, a
 passagem do EBOOT para o `game.self`, gameplay da campanha com um DualSense
-pareado ao tablet, saves. Em aberto: falhas de renderização no Vulkan (sendo
-corrigidas), 10–28 fps no gameplay pesado, um travamento da física cuja
-correção está em verificação, controles na tela não ajustados para um jogo de
-tiro, nenhum APK pronto. Estado e próximos passos:
+pareado ao tablet, saves. Em aberto: falhas de renderização do Vulkan na
+Adreno (as silhuetas brancas e o mosaico nas rochas têm contornos descritos
+abaixo, ainda não comprovados em todas as fases), menos de 30 fps no gameplay
+pesado, um travamento da física cuja correção está em verificação, controles
+na tela novos e pouco testados, nenhum APK pronto. Estado e próximos passos:
 [ROADMAP.pt-BR.md](../ROADMAP.pt-BR.md#android-experimental).
 
 Nada é traduzido de novo para o Android: o C/C++ que o `tools/install.sh`
@@ -948,6 +949,47 @@ do join de threads abaixo.
   quadro na Adreno (`VK_INIT_BATCH=0` volta). `VK_PRESENT_PROF=1` imprime, a
   cada 120 quadros, as esperas por linha do código, os flushes do lote e o
   tempo do quadro com a parte gasta esperando fences da GPU.
+- **Adreno 825 e alvos largos**: o Resistance desenha a cena principal num
+  alvo de 2560x720 (o seu multisampling 2x, guardado em largura). No tablet
+  essa cena mostrava silhuetas brancas na vegetação e um mosaico nas rochas
+  (Cheddar Gorge), já no passe da cena, não no pós-processamento. O caminho de
+  tiles (GMEM) do driver duplicava blocos de profundidade a partir de
+  x ≥ 1280 quando um envio levava muitos draws para um alvo assim. Contornos,
+  ligados por padrão só na Qualcomm Adreno: `VK_SUB_BATCH_MAX` (32) envia o
+  lote aberto em command buffers de no máximo 32 draws, encadeados sem espera
+  (continua uma espera de fence por lote); `VK_FORCE_SYSMEM` (1; 2 = só alvos
+  largos) põe uma auto-dependência global no subpass e uma barreira depois do
+  primeiro draw para o driver desenhar direto na memória em vez de usar
+  tiles; `VK_RP_MERGE_WIDE_MAX` (1) deixa um draw por render pass nos alvos
+  largos; `VK_RP_CLEAR_OP` (1) faz de um clear no início do passe um
+  `LOAD_OP_CLEAR` em vez de load mais `vkCmdClearAttachments`. 0 desliga cada
+  um. Em 12 vistas em 3 execuções no lugar onde as silhuetas apareciam,
+  nenhuma apareceu, também com `VK_FORCE_SYSMEM`, `VK_RP_MERGE_WIDE_MAX`,
+  `VK_RP_CLEAR_OP` e `VK_OPT_LAYOUT` desligados; o `VK_SUB_BATCH_MAX` ficou
+  ligado em todas, então ele é a correção provável, ainda não isolada.
+  Descartados no caminho: a compressão UBWC (`VK_NO_UBWC=1` a deixa
+  desligada, para testes), a profundidade de 32 bits (`VK_DEPTH_FORMAT=d24`;
+  o Dolphin documenta clears de D32F quebrados na Adreno), a cópia de
+  profundidade para cor, o re-hash de texturas, a decodificação BC em
+  software, o anel de staging e o RelaxedPrecision.
+- **Layouts dos attachments**: as imagens ficam em `GENERAL` fora do render
+  pass, mas o subpass usa `COLOR_ATTACHMENT_OPTIMAL` /
+  `DEPTH_STENCIL_ATTACHMENT_OPTIMAL` com dependências externas explícitas, o
+  caminho para o qual as GPUs de tiles foram feitas (`VK_OPT_LAYOUT=0` volta).
+- **Cache de descriptor sets** (`VK_DESC_CACHE`, ligado por padrão): os
+  uniform buffers são ligados como `UNIFORM_BUFFER_DYNAMIC`, então um set só
+  depende das texturas e samplers e é reaproveitado de pools feitos de
+  antemão em vez de alocado e escrito a cada draw.
+- **Relógios e threads no Android** (`runtime/syscalls/sys_timer.c`,
+  `runtime/spu/spu_channels.c`, `runtime/platform/win32_compat.h`,
+  `sys_ppu_thread.c`, `spu_raw.c`, `spu_workload.c`, `rsx_present_thread.h`;
+  tudo sob `__ANDROID__`): os relógios do host leem o contador do ARMv8
+  (`cntvct_el0`) em vez do `clock_gettime` do vDSO, que tomava mais de 20% da
+  thread principal nos laços de `mftb` do jogo; o estado desses laços é uma
+  tabela indexada por `tpidr_el0` em vez de `__thread` (uma chamada de TLS a
+  cada leitura numa biblioteca compartilhada). As threads de PPU, SPU, jobs de
+  SPU e apresentação usam timer slack de 1 µs e se registram nas dicas de
+  desempenho do Android (ADPF) por um símbolo fraco que o port fornece.
 - **Shaders do jogo na Adreno** (`rsx_shader_spirv.cpp`): HLSL → SPIR-V com o
   glslang no aparelho, e depois os passes de legalização e desempenho do
   SPIRV-Tools quando o build os tem (`PS3RECOMP_HAVE_SPIRV_OPT`;
@@ -1022,8 +1064,9 @@ do join de threads abaixo.
   alinhados a páginas de 16 KB (`-z max-page-size=16384`, exigido pelos
   aparelhos com páginas de 16 KB a partir do Android 15) e `--gc-sections`; o
   código traduzido é compilado com `-g0` (o `-g` do NDK multiplica a memória
-  do compilador e o tamanho dos objetos com símbolos que ninguém lê); sem
-  regra de install.
+  do compilador e o tamanho dos objetos com símbolos que ninguém lê), e
+  ligado com `-Bsymbolic-functions` (as chamadas dentro da biblioteca vão
+  direto, sem passar pela PLT); sem regra de install.
 - **`res_android.cpp`** (novo, adaptado do port de PES): o que o
   `tools/play.sh` faz no Mac, feito dentro do app. Tudo fica no armazenamento
   interno do app (`filesDir`); stdout e stderr vão por um pipe para o logcat
@@ -1045,10 +1088,28 @@ do join de threads abaixo.
   toolkit não os lê). Hints do SDL: só paisagem, o botão voltar capturado, o
   acelerômetro fora da lista de joysticks. Ele também implementa o
   `res_android_spawn`, que chama `ResActivity.spawnPeer` por JNI.
+  Desempenho: com o app na frente, os clocks da Adreno ficam altos
+  (`KGSL_PROP_PWRCTRL` em `/dev/kgsl-3d0`, como no libadrenotools;
+  `RES_ADRENO_TURBO=0` desliga) e uma sessão ADPF (`APerformanceHint`,
+  resolvido com `dlsym`, como no dod3-recomp; `RES_ADPF=0`) recebe o tempo de
+  trabalho de cada quadro; os dois são liberados em segundo plano e na saída.
+  Outros padrões: a thread de apresentação,
+  `PS3RECOMP_ENG_TEXHASH_BACKOFF=3`, `RES_UNLOCK_FPS=1` com `RES_FPS_CAP=30`
+  e `PS3_FRAMECLOCK_US=500`.
+- **`patches.cpp`**: no Linux e no Android o `res_campaign_frame` cadencia o
+  jogo em `RES_FPS_CAP` (dorme, depois cede o núcleo até o prazo; um quadro
+  atrasado começa o próximo na hora em vez de tentar compensar), então um
+  quadro um pouco acima de 33 ms não derruba o jogo para 20 fps no vblank; ele
+  também informa o trabalho do quadro ao ADPF. O caminho do Mac não muda. O
+  **`main.cpp`** registra a thread do relógio de quadros e, fora do jogo
+  (menus, vídeos), informa o tempo entre apresentações; o **`spinwait.cpp`**
+  lê o contador ARM no Android.
 - **`res_touch.cpp`** (novo): o estado dos controles na tela vindo do
   `TouchPad.java`, apresentado como um controle virtual do SDL, então o
   cellPad o lê como qualquer controle; desligado enquanto há um controle
-  físico conectado.
+  físico conectado. Os gatilhos repousam em -32768: o SDL escala um gatilho
+  virtual a partir da faixa inteira do eixo, então um 0 em repouso era lido
+  como meio apertado e o L2/R2 ficavam pressionados.
 
 ### O app (`android/`)
 
@@ -1061,9 +1122,12 @@ do join de threads abaixo.
 - **`app/java/.../ResActivity.java`, `ResGameActivity.java`**: o
   `SDLActivity` do SDL 2.32 com a lista de bibliotecas (`c++_shared`, `SDL2`,
   o jogo), os argumentos `--env` e o `spawnPeer`; **`TouchPad.java`**: o
-  controle na tela (analógico esquerdo flutuante, direcional, botões de ação,
-  L1/L2/R1/R2, um analógico direito), do port de PES, escondido por um
-  controle físico.
+  controle na tela, do port de PES, escondido por um controle físico:
+  analógico esquerdo flutuante, direcional, botões de ação, L1/L2/R1/R2/R3
+  com as ações do Resistance nos rótulos, e uma área de mira no lugar do
+  segundo analógico do PES: um dedo arrastado em qualquer parte livre da
+  metade direita gira a câmera, com o analógico direito empurrado conforme a
+  velocidade do dedo; o dedo parado para o giro.
 - **`CMakeLists.txt`**: o build do NDK: SDL2 como `libSDL2.so`, glslang com
   SPIRV-Tools (estático, `-O2`), o toolkit com `PS3RECOMP_RSX_VULKAN=ON`, e
   depois o `port/`.

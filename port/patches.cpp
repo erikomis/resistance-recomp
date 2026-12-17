@@ -42,9 +42,25 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#ifdef __linux__
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#include <time.h>
+#include <unistd.h>
+#endif
 
 extern "C" {
 extern uint8_t* vm_base;
+#ifndef _WIN32
+extern uint64_t host_monotonic_ns(void);
+#endif
+#ifdef __ANDROID__
+extern void ps3_android_adpf_register_thread(int32_t tid);
+extern void ps3_android_adpf_frame(int64_t target_ns, int64_t actual_ns);
+#endif
+/* Timestamp (ns) of the last ADPF report from res_campaign_frame so
+ * present_guest_frame only sends fallback reports during menus/cutscenes. */
+volatile uint64_t g_res_campaign_adpf_ns = 0;
 /* Read by the lifted code at the patched instructions. */
 int g_res_unlock_fps = 0;
 int g_res_menu_60fps = 0;
@@ -141,16 +157,86 @@ static uint32_t s_frame_target;
 
 /* Called from the player's look code every frame the player has control
  * (mouselook.cpp's res_mouselook_pre): a 1/30 target left there is cleared,
- * as the game itself does when play starts. */
+ * as the game itself does when play starts. Also paces gameplay cleanly to
+ * RES_FPS_CAP (e.g. 30 Hz) without halving to 20 FPS on 60 Hz vblank ticks,
+ * and reports active frame work duration to Android ADPF. */
 extern "C" void res_campaign_frame(void)
 {
     const uint32_t a = s_frame_target;
-    if (!a || rd32(a) != 0x3D088889u) return;   /* 1/30 */
-    wr32(a, 0);
-    static int n;
-    if (n++ < 4)
-        fprintf(stderr, "[patch] frame cap: a 1/30 s frame target left by a load or a checkpoint was cleared "
-                        "(RES_FRAME_CAP_FIX=0 keeps it)\n");
+    if (a && rd32(a) == 0x3D088889u) {   /* 1/30 */
+        wr32(a, 0);
+        static int n;
+        if (n++ < 4)
+            fprintf(stderr, "[patch] frame cap: a 1/30 s frame target left by a load or a checkpoint was cleared "
+                            "(RES_FRAME_CAP_FIX=0 keeps it)\n");
+    }
+
+#ifdef __linux__
+    static int s_init = 0;
+    static uint64_t s_period_ns = 0;
+    static uint64_t s_next_due_ns = 0;
+    static uint64_t s_last_wake_ns = 0;
+    if (!s_init) {
+        s_init = 1;
+        prctl(PR_SET_TIMERSLACK, 1000UL, 0, 0, 0);
+#ifdef __ANDROID__
+        ps3_android_adpf_register_thread((int32_t)syscall(SYS_gettid));
+#endif
+        const char* e = getenv("RES_FPS_CAP");
+        const double hz = e && *e ? atof(e) : 0.0;
+        if (hz >= 10.0 && hz <= 240.0) {
+            s_period_ns = (uint64_t)(1e9 / hz + 0.5);
+            fprintf(stderr, "[patch] RES_FPS_CAP=%.2f Hz (%llu us frame pacer)\n",
+                    hz, (unsigned long long)(s_period_ns / 1000));
+        }
+    }
+
+    const uint64_t now = host_monotonic_ns();
+#ifdef __ANDROID__
+    if (s_last_wake_ns && now > s_last_wake_ns) {
+        const uint64_t work_ns = now - s_last_wake_ns;
+        if (work_ns < 250000000ULL) {
+            /* Ask ADPF for ~85% of the frame budget so Android 16 keeps CPU
+             * clocks high enough to never miss the 30 FPS deadline. */
+            const int64_t target = s_period_ns ? (int64_t)(s_period_ns * 85 / 100) : 16666667LL;
+            ps3_android_adpf_frame(target, (int64_t)work_ns);
+            __atomic_store_n(&g_res_campaign_adpf_ns, now, __ATOMIC_RELEASE);
+        }
+    }
+#endif
+
+    if (s_period_ns) {
+        if (!s_next_due_ns || now > s_next_due_ns + 250000000ULL) {
+            s_next_due_ns = now + s_period_ns;
+            s_last_wake_ns = now;
+            return;
+        }
+        uint64_t t = now;
+        while (t < s_next_due_ns) {
+            const uint64_t rem = s_next_due_ns - t;
+            if (rem > 150000ULL) {
+                uint64_t slp = rem - 100000ULL;
+                if (slp > 10000000ULL) slp = 10000000ULL;
+                struct timespec ts = { 0, (long)slp };
+                nanosleep(&ts, nullptr);
+            } else {
+#if defined(__aarch64__)
+                __asm__ __volatile__("yield" ::: "memory");
+#endif
+            }
+            t = host_monotonic_ns();
+        }
+        if (t > s_next_due_ns + s_period_ns) {
+            /* Slow frame: start next frame immediately without burst catch-up. */
+            s_next_due_ns = t + s_period_ns;
+        } else {
+            s_next_due_ns += s_period_ns;
+        }
+        s_last_wake_ns = t;
+    } else {
+        s_last_wake_ns = now;
+    }
+#endif
 }
 
 /* Apply what the environment asks for to the ELF just loaded. */

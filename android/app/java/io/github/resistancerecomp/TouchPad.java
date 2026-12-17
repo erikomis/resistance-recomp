@@ -20,12 +20,12 @@ import android.view.View;
  *
  * Left half: a floating stick (it centres where the thumb lands) with the
  * d-pad, L1/L2 and SELECT above it. Right half: the four face buttons, R1
- * (fire) and R2 next to them, START, and a second floating stick, the right
- * stick (look/aim; still named "dribble" here, from the PES layout).
+ * (fire) and R2 next to them, START, and the look area: dragging a finger
+ * anywhere else on the right half turns the camera, the right stick pushed in
+ * proportion to how fast the finger moves (a first-person shooter aims by
+ * dragging, not with a small floating stick); a still finger stops the turn.
  * The eye at the top hides everything but itself. A physical controller hides
  * the overlay and takes over; unplugging it brings the overlay back.
- * EXPERIMENTAL: the layout is the PES one relabelled, not yet tuned for a
- * first-person shooter; a controller is the tested way to play.
  */
 public class TouchPad extends View implements InputManager.InputDeviceListener {
     static native int nativeAttach();
@@ -34,7 +34,7 @@ public class TouchPad extends View implements InputManager.InputDeviceListener {
 
     // SDL_GameControllerButton bits.
     static final int A = 0, B = 1, X = 2, Y = 3, BACK = 4, START = 6,
-            L1 = 9, R1 = 10, UP = 11, DOWN = 12, LEFT = 13, RIGHT = 14;
+            L3 = 7, R3 = 8, L1 = 9, R1 = 10, UP = 11, DOWN = 12, LEFT = 13, RIGHT = 14;
     // Pseudo buttons for the analog triggers.
     static final int L2 = 30, R2 = 31;
 
@@ -85,9 +85,10 @@ public class TouchPad extends View implements InputManager.InputDeviceListener {
         new Btn(X, "□", "Recarregar", Color.rgb(240, 130, 220)),
         new Btn(Y, "△", "Arma", Color.rgb(90, 220, 170)),
         new Btn(R1, "R1", "Atirar", Color.WHITE),
-        new Btn(R2, "R2", "Alt", Color.rgb(255, 210, 90)),
-        new Btn(L1, "L1", "", Color.WHITE),
-        new Btn(L2, "L2", "", Color.WHITE),
+        new Btn(R2, "R2", "Armas", Color.rgb(255, 210, 90)),
+        new Btn(R3, "R3", "Mira", Color.rgb(160, 220, 255)),
+        new Btn(L1, "L1", "Alt", Color.WHITE),
+        new Btn(L2, "L2", "Agachar", Color.WHITE),
         new Btn(UP, "▲", "", Color.WHITE),
         new Btn(DOWN, "▼", "", Color.WHITE),
         new Btn(LEFT, "◀", "", Color.WHITE),
@@ -96,7 +97,29 @@ public class TouchPad extends View implements InputManager.InputDeviceListener {
         new Btn(START, "START", "", Color.WHITE),
     };
     private final Btn eye = new Btn(-1, "◉", "", Color.WHITE);
-    private final Stick left = new Stick(), dribble = new Stick();
+    private final Stick left = new Stick();
+
+    /** The look area: finger velocity (dt-normalized, smoothed) -> right stick. */
+    private final RectF lookZone = new RectF();
+    private int lookPointer = -1;
+    private float lookX, lookY, lookFull, lookMinStep;
+    private float lookVx, lookVy;               // smoothed px per 16 ms
+    private long lookMoved;                     // uptime of the last accepted move
+    private int lookAx, lookAy;
+    private static final float LOOK_DEAD = 0.16f;   // past the game's stick dead zone cleanly
+    private static final long LOOK_HOLD_MS = 28;    // a finger still this long stops the turn
+    private final Runnable lookDecay = new Runnable() {
+        @Override public void run() {
+            if (lookPointer < 0) return;
+            if (android.os.SystemClock.uptimeMillis() - lookMoved >= LOOK_HOLD_MS
+                    && (lookAx != 0 || lookAy != 0 || lookVx != 0f || lookVy != 0f)) {
+                lookVx = lookVy = 0f;
+                lookAx = lookAy = 0;
+                send();
+            }
+            ui.postDelayed(this, 12);
+        }
+    };
     /** The d-pad is one round pad: the angle from its centre picks one of eight
      * directions (diagonals press two arms), and the thumb can roll around it. */
     private float padX, padY, padR, padArm;
@@ -175,9 +198,10 @@ public class TouchPad extends View implements InputManager.InputDeviceListener {
         place(B, fx + gap, fy, face);
         place(R1, fx - 25f * u, fy + 9f * u, 7.5f * u);
         place(R2, fx - 25f * u, fy - 9f * u, 7.5f * u);
+        place(R3, fx - 42f * u, fy + 9f * u, 5.8f * u);
         place(L1, 9f * u, 9f * u, 5.5f * u);
         place(L2, 22f * u, 9f * u, 5.5f * u);
-        float dx = 16.5f * u, dy = 29f * u, dg = 7f * u, dr = 5f * u;
+        float dx = 16.5f * u, dy = 32f * u, dg = 7f * u, dr = 5f * u;
         place(UP, dx, dy - dg, dr);
         place(DOWN, dx, dy + dg, dr);
         place(LEFT, dx - dg, dy, dr);
@@ -191,10 +215,10 @@ public class TouchPad extends View implements InputManager.InputDeviceListener {
         left.zone.set(0, 42f * u, w * 0.42f, h);
         left.homeX = 22f * u; left.homeY = h - 22f * u;
         left.reset();
-        dribble.radius = 9f * u;
-        dribble.zone.set(w * 0.50f, 18f * u, fx - 34f * u, h);
-        dribble.homeX = dribble.zone.centerX(); dribble.homeY = h - 32f * u;
-        dribble.reset();
+        lookZone.set(w * 0.45f, 14f * u, w, h);   // the buttons are hit-tested first
+        lookFull = 2.6f * u;
+        lookMinStep = 0.08f * u;
+        lookRelease();
         text.setTextSize(4.2f * u);
         stroke.setStrokeWidth(0.45f * u);
     }
@@ -211,7 +235,10 @@ public class TouchPad extends View implements InputManager.InputDeviceListener {
         drawButton(c, eye, hidden ? 0x50 : 0x90, false);
         if (hidden) return;
         drawStick(c, left, "");
-        drawStick(c, dribble, "Dribles");
+        if (lookPointer >= 0) {     // where the aiming finger is
+            fill.setColor(Color.argb(0x40, 255, 255, 255));
+            c.drawCircle(lookX, lookY, lookFull * 1.8f, fill);
+        }
         fill.setColor(Color.argb(0x30, 0, 0, 0));
         c.drawCircle(padX, padY, padR, fill);
         stroke.setColor(Color.argb(0x60, 255, 255, 255));
@@ -306,23 +333,52 @@ public class TouchPad extends View implements InputManager.InputDeviceListener {
             }
         if (left.pointer < 0 && left.zone.contains(x, y)) {
             left.pointer = pid; left.cx = left.kx = x; left.cy = left.ky = y; left.ax = left.ay = 0;
-        } else if (dribble.pointer < 0 && dribble.zone.contains(x, y)) {
-            dribble.pointer = pid; dribble.cx = dribble.kx = x; dribble.cy = dribble.ky = y;
-            dribble.ax = dribble.ay = 0;
+        } else if (lookPointer < 0 && lookZone.contains(x, y)) {
+            lookPointer = pid; lookX = x; lookY = y; lookVx = lookVy = 0f; lookAx = lookAy = 0;
+            lookMoved = android.os.SystemClock.uptimeMillis();
+            ui.removeCallbacks(lookDecay);
+            ui.postDelayed(lookDecay, 12);
         }
+    }
+
+    /** Smoothed finger speed (px per 16 ms) -> stick push, past the dead zone. */
+    private static int lookAxis(float v, float full) {
+        float n = v / full;
+        float m = Math.min(1f, Math.abs(n));
+        if (m < 0.03f) return 0;                            // sensor jitter
+        float out = LOOK_DEAD + (1f - LOOK_DEAD) * m;
+        return Math.round(Math.signum(n) * out * 32767f);
+    }
+
+    private void lookRelease() {
+        lookPointer = -1; lookVx = lookVy = 0f; lookAx = lookAy = 0;
+        ui.removeCallbacks(lookDecay);
     }
 
     private void moved(int pid, float x, float y) {
         if (pid == left.pointer) { left.move(x, y); return; }
-        if (pid == dribble.pointer) { dribble.move(x, y); return; }
+        if (pid == lookPointer) {
+            float dx = x - lookX, dy = y - lookY;
+            if (dx * dx + dy * dy < lookMinStep * lookMinStep) return;
+            long now = android.os.SystemClock.uptimeMillis();
+            float dt = Math.max(6f, Math.min(48f, (float) (now - lookMoved)));
+            float scale = 16f / dt;
+            lookX = x; lookY = y;
+            lookVx = lookVx * 0.35f + (dx * scale) * 0.65f;
+            lookVy = lookVy * 0.35f + (dy * scale) * 0.65f;
+            lookAx = lookAxis(lookVx, lookFull);
+            lookAy = lookAxis(lookVy, lookFull);
+            lookMoved = now;
+            return;
+        }
         if (pid == padPointer) { padMove(x, y); return; }
-        // A finger held on the d-pad or the face buttons slides to the next one.
+        // A finger held on the face buttons slides to the next one.
         int held = -1;
         for (int bit = 0; bit < 32; bit++) if (owner[bit] == pid) held = bit;
-        if (held < 0 || held == R1 || held == R2 || held == L1 || held == L2) return;
+        if (held < 0 || held == R1 || held == R2 || held == R3 || held == L1 || held == L2) return;
         for (Btn b : btns)
-            if (b.bit != held && b.bit != R1 && b.bit != R2 && ((1 << b.bit) & PAD_MASK) == 0
-                    && b.hit(x, y, 1.0f)) {
+            if (b.bit != held && b.bit != R1 && b.bit != R2 && b.bit != R3 && b.bit != L1 && b.bit != L2
+                    && ((1 << b.bit) & PAD_MASK) == 0 && b.hit(x, y, 1.0f)) {
                 release(held);
                 press(b.bit, pid);
                 return;
@@ -331,7 +387,7 @@ public class TouchPad extends View implements InputManager.InputDeviceListener {
 
     private void up(int pid) {
         if (pid == left.pointer) left.reset();
-        if (pid == dribble.pointer) dribble.reset();
+        if (pid == lookPointer) lookRelease();
         if (pid == padPointer) { padPointer = -1; padSet(0); }
         for (int bit = 0; bit < 32; bit++) if (owner[bit] == pid) release(bit);
     }
@@ -372,7 +428,7 @@ public class TouchPad extends View implements InputManager.InputDeviceListener {
         pressed = 0;
         padPointer = -1; padBits = 0;
         left.reset();
-        dribble.reset();
+        lookRelease();
         send();
     }
 
@@ -380,10 +436,10 @@ public class TouchPad extends View implements InputManager.InputDeviceListener {
         if (!attached) return;
         int buttons = pressed & 0x7FFF;
         int l2 = isDown(L2) ? 32767 : 0, r2 = isDown(R2) ? 32767 : 0;
-        if (buttons == sentButtons && left.ax == sentLx && left.ay == sentLy && dribble.ax == sentRx
-                && dribble.ay == sentRy && l2 == sentL2 && r2 == sentR2) return;
-        sentButtons = buttons; sentLx = left.ax; sentLy = left.ay; sentRx = dribble.ax;
-        sentRy = dribble.ay; sentL2 = l2; sentR2 = r2;
-        nativeState(buttons, left.ax, left.ay, dribble.ax, dribble.ay, l2, r2);
+        if (buttons == sentButtons && left.ax == sentLx && left.ay == sentLy && lookAx == sentRx
+                && lookAy == sentRy && l2 == sentL2 && r2 == sentR2) return;
+        sentButtons = buttons; sentLx = left.ax; sentLy = left.ay; sentRx = lookAx;
+        sentRy = lookAy; sentL2 = l2; sentR2 = r2;
+        nativeState(buttons, left.ax, left.ay, lookAx, lookAy, l2, r2);
     }
 }

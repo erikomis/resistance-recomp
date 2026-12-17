@@ -291,10 +291,11 @@ ambiente estão em
 > **Experimental e recém-começado, com bugs.** Por enquanto roda num tablet
 > (Snapdragon 8s Gen 4 / Adreno 825, Android 16): tela de título, menus,
 > vídeos, a campanha com um DualSense pareado ao tablet, saves. Em aberto:
-> falhas de renderização no Vulkan (emendas de meia tela, cintilação, clarões
-> brancos), 10–28 fps no gameplay pesado, um travamento da física cuja
-> correção está em verificação, controles na tela não ajustados para um jogo
-> de tiro. Nenhum APK é publicado.
+> falhas de renderização no Vulkan (silhuetas brancas e mosaico nas rochas
+> agora têm contornos para a Adreno, ainda não conferidos em todas as fases),
+> menos de 30 fps no gameplay pesado, um travamento da física cuja correção
+> está em verificação, controles na tela novos e pouco testados. Nenhum APK é
+> publicado.
 
 O mesmo código que o build de Mac traduz a partir do seu disco, compilado para
 Android arm64 com o backend Vulkan do toolkit (vindo do

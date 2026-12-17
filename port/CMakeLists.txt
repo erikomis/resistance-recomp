@@ -201,7 +201,8 @@ if(ANDROID)
     target_compile_definitions(${PROJECT_NAME} PRIVATE RES_ANDROID_ROLE="${RES_ANDROID_LIB}")
     target_link_libraries(${PROJECT_NAME} PRIVATE SDL2::SDL2 log android)
     # Android 15+ devices may use 16 KB pages: every LOAD segment must be aligned to it.
-    target_link_options(${PROJECT_NAME} PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--gc-sections")
+    # -Bsymbolic-functions binds internal runtime/PPU/SPU calls PC-relative without PLT indirection.
+    target_link_options(${PROJECT_NAME} PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--gc-sections" "-Wl,-Bsymbolic-functions")
 else()
     add_executable(${PROJECT_NAME} ${RES_PORT_SOURCES})
 endif()

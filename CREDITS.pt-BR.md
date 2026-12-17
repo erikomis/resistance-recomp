@@ -113,6 +113,14 @@ v0.17.0 ou a este port), com os autores mantidos nos cabeçalhos do patch:
   (LGPL, compilado como bibliotecas compartilhadas a partir da versão do
   ffmpeg.org, só decodificadores; um APK compilado por você leva
   `libavcodec.so` e `libavutil.so`).
+- [dod3-recomp](https://github.com/soyjxck/dod3-recomp) (MIT, Copyright (c)
+  2026 soyjxck and the dod3-recomp contributors) — a sessão de dicas de
+  desempenho ADPF em `port/res_android.cpp` foi adaptada do seu
+  `src/os/android/adpf.cpp`, e a manutenção dos clocks da Adreno segue ele e o
+  [libadrenotools](https://github.com/bylaws/libadrenotools) (BSD-2-Clause).
+- As notas de bugs de driver do [Dolphin](https://dolphin-emu.org/) (clears de
+  profundidade de 32 bits na Adreno), por trás da chave de teste
+  `VK_DEPTH_FORMAT=d24`.
 
 ## Jogo
 

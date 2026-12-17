@@ -178,6 +178,18 @@ static int g_rsx_ready = 0;
  * RES_MENU_60FPS), applied to the loaded ELF before the guest starts. */
 extern "C" void res_apply_patches(void);
 extern "C" double g_res_vblank_hz;   /* patches.cpp: the unlock-fps patch's vblank rate */
+#ifdef __linux__
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#endif
+#ifdef __ANDROID__
+extern "C" uint64_t host_monotonic_ns(void);
+extern "C" void res_android_set_turbo(int enable);
+extern "C" void ps3_android_adpf_register_thread(int32_t tid);
+extern "C" void ps3_android_adpf_frame(int64_t target_ns, int64_t actual_ns);
+extern "C" void ps3_android_adpf_shutdown(void);
+extern "C" volatile uint64_t g_res_campaign_adpf_ns;
+#endif
 
 /* ---------------------------------------------------------------------------
  * Frame clock
@@ -212,6 +224,19 @@ static void present_guest_frame(void)
     /* This thread increments and guest threads read, so interlocked rather
      * than a volatile ++, which on arm64 is neither atomic nor a fence. */
     InterlockedIncrement(&g_frames_presented);
+#ifdef __ANDROID__
+    static uint64_t s_prev_pres_ns = 0;
+    const uint64_t now = host_monotonic_ns();
+    const uint64_t camp = __atomic_load_n(&g_res_campaign_adpf_ns, __ATOMIC_ACQUIRE);
+    /* During active gameplay, res_campaign_frame reports true work duration
+     * (excluding the 30 FPS cap sleep). In menus/cutscenes/briefings, report
+     * inter-present duration here so ADPF stays active. */
+    if (s_prev_pres_ns && now > s_prev_pres_ns && (!camp || now - camp > 250000000ULL)) {
+        const uint64_t dt = now - s_prev_pres_ns;
+        if (dt < 250000000ULL) ps3_android_adpf_frame(28000000LL, (int64_t)dt);
+    }
+    s_prev_pres_ns = now;
+#endif
 }
 
 /* ---------------------------------------------------------------------------
@@ -269,6 +294,10 @@ static void quit_now(const char* why, int wait_ms)
     const int left = ps3_quit_gate_wait(wait_ms);
     if (left || cellSaveData_busy())
         fprintf(stderr, "[boot] quit: a save or write was still open after %d ms\n", wait_ms);
+#ifdef __ANDROID__
+    res_android_set_turbo(0);
+    ps3_android_adpf_shutdown();
+#endif
     fflush(stdout);
     fflush(stderr);
     _exit(0);
@@ -487,6 +516,12 @@ extern "C" void ps3_host_quit(const char* why) { (void)why; fflush(stdout); fflu
 
 static DWORD WINAPI frame_clock(LPVOID)
 {
+#ifdef __linux__
+    prctl(PR_SET_TIMERSLACK, 1000UL, 0, 0, 0);
+#endif
+#ifdef __ANDROID__
+    ps3_android_adpf_register_thread((int32_t)syscall(SYS_gettid));
+#endif
     fprintf(stderr, "[rsx] frame clock thread started\n");
     fflush(stderr);
     int rsx_ok = g_rsx_ready;

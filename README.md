@@ -280,9 +280,10 @@ the v1.7 campaign and the environment variables are in
 > **Experimental and just starting, with bugs.** It runs on one tablet so
 > far (Snapdragon 8s Gen 4 / Adreno 825, Android 16): title screen, menus,
 > movies, the campaign with a DualSense paired to the tablet, saves. Open:
-> rendering glitches on Vulkan (half-screen seams, flicker, white flashes),
-> 10–28 fps in heavy gameplay, a physics hang whose fix is being verified,
-> touch controls not tuned for a shooter. No APK is published.
+> rendering glitches on Vulkan (white silhouettes and a rock mosaic now have
+> Adreno workarounds, not yet checked on every level), under 30 fps in heavy
+> gameplay, a physics hang whose fix is being verified, touch controls new and
+> barely tested. No APK is published.
 
 The same code the Mac build lifts from your disc, compiled for arm64 Android
 with the toolkit's Vulkan backend (from the author's

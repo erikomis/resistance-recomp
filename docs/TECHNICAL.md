@@ -828,10 +828,11 @@ its own window).
 **Experimental, begun 2026-12-12, with known bugs.** It runs on one device so
 far, a Snapdragon 8s Gen 4 tablet (Adreno 825, Android 16):
 title screen, menus, movies with subtitles, the EBOOT → `game.self` hand-off,
-campaign gameplay with a DualSense paired to the tablet, saves. Open: rendering
-glitches on Vulkan (being fixed), 10–28 fps in heavy gameplay, a physics hang
-whose fix is under verification, touch controls not tuned for a shooter, no
-prebuilt APK. Status and next steps: [ROADMAP.md](../ROADMAP.md#android-experimental).
+campaign gameplay with a DualSense paired to the tablet, saves. Open: Vulkan
+rendering glitches on Adreno (the white silhouettes and the rock mosaic have
+workarounds below, not yet proven on every level), frame rate under 30 in heavy
+gameplay, a physics hang whose fix is under verification, touch controls new
+and barely tested, no prebuilt APK. Status and next steps: [ROADMAP.md](../ROADMAP.md#android-experimental).
 
 Nothing is lifted again for Android: the C/C++ that `tools/install.sh` (EBOOT)
 and `tools/v17/regen_v17.sh` (the v1.7 `game.self`) generate on the Mac is
@@ -913,6 +914,47 @@ the Mac build is unchanged except for the thread-join fix below.
   (`VK_INIT_BATCH=0` goes back). `VK_PRESENT_PROF=1` prints, every 120 frames,
   the waits by source line, the batch flushes, and the frame time with the part
   spent waiting on GPU fences.
+- **Adreno 825 and wide targets**: Resistance draws its main scene into a
+  2560x720 target (its 2x multisampling, stored wide). On the tablet that
+  scene showed white silhouettes on foliage and a mosaic on rock faces
+  (Cheddar Gorge), already in the scene pass, not in post-processing. The
+  driver's tile-binning (GMEM) path duplicated depth bins across x ≥ 1280 when
+  one submission carried many draws to such a target. Workarounds, on by
+  default on Qualcomm Adreno only:
+  `VK_SUB_BATCH_MAX` (32) submits the open batch in command buffers of at most
+  32 draws, chained without waiting (still one fence wait per batch);
+  `VK_FORCE_SYSMEM` (1; 2 = wide targets only) adds a global subpass
+  self-dependency and one barrier after the first draw so the driver renders
+  straight to memory instead of binning; `VK_RP_MERGE_WIDE_MAX` (1) keeps one
+  draw per render pass on wide targets; `VK_RP_CLEAR_OP` (1) makes a clear at
+  the start of a pass a `LOAD_OP_CLEAR` instead of a load plus
+  `vkCmdClearAttachments`. 0 turns each off. In 12 views over 3 runs where the
+  silhouettes used to show, none did, also with `VK_FORCE_SYSMEM`,
+  `VK_RP_MERGE_WIDE_MAX`, `VK_RP_CLEAR_OP` and `VK_OPT_LAYOUT` all off;
+  `VK_SUB_BATCH_MAX` was on in every run, so it is the likely fix, not yet
+  isolated. Ruled out along the way: UBWC
+  compression (`VK_NO_UBWC=1` keeps it off, for testing), 32-bit depth
+  (`VK_DEPTH_FORMAT=d24`, Dolphin documents broken D32F clears on Adreno),
+  the depth-to-colour copy, the texture re-hash, the software BC decode, the
+  staging ring and RelaxedPrecision.
+- **Attachment layouts**: images stay `GENERAL` outside a render pass, but the
+  subpass uses `COLOR_ATTACHMENT_OPTIMAL` / `DEPTH_STENCIL_ATTACHMENT_OPTIMAL`
+  with explicit external dependencies, the path tile-based GPUs are built for
+  (`VK_OPT_LAYOUT=0` goes back).
+- **Descriptor-set cache** (`VK_DESC_CACHE`, on by default): the uniform
+  buffers are bound as `UNIFORM_BUFFER_DYNAMIC`, so a set depends only on its
+  textures and samplers and is reused from pools made up front instead of
+  allocated and written for every draw.
+- **Clocks and threads on Android** (`runtime/syscalls/sys_timer.c`,
+  `runtime/spu/spu_channels.c`, `runtime/platform/win32_compat.h`,
+  `sys_ppu_thread.c`, `spu_raw.c`, `spu_workload.c`, `rsx_present_thread.h`;
+  all under `__ANDROID__`): the host clocks read the ARMv8 counter
+  (`cntvct_el0`) instead of the vDSO `clock_gettime`, which took more than 20%
+  of the main thread in the guest's `mftb` polling loops; the polling state
+  is a slot table indexed by `tpidr_el0` instead of `__thread` (a TLS
+  descriptor call on every read in a shared library). PPU, SPU, SPU-job and
+  present threads set a 1 µs timer slack and register with Android's
+  performance hints (ADPF) through a weak symbol the port provides.
 - **Guest shaders on Adreno** (`rsx_shader_spirv.cpp`): HLSL → SPIR-V with
   glslang on the device, then SPIRV-Tools' legalization and performance passes
   when the build has them (`PS3RECOMP_HAVE_SPIRV_OPT`; `PS3RECOMP_SPIRV_OPT=2`
@@ -982,7 +1024,8 @@ the Mac build is unchanged except for the thread-join fix below.
   page-aligned segments (`-z max-page-size=16384`, required by 16 KB-page
   devices from Android 15) and `--gc-sections`; the lifted sources are built
   with `-g0` (the NDK's `-g` multiplies the compiler's memory and the object
-  size for symbols nobody reads); no install rule.
+  size for symbols nobody reads), and linked with `-Bsymbolic-functions`
+  (calls inside the library go direct, not through the PLT); no install rule.
 - **`res_android.cpp`** (new, adapted from the PES port): what
   `tools/play.sh` does on the Mac, done inside the app. Everything lives in
   the app's internal storage (`filesDir`); stdout and stderr go through a pipe
@@ -1003,9 +1046,25 @@ the Mac build is unchanged except for the thread-join fix below.
   toolkit). SDL hints: landscape only, the back button trapped, the
   accelerometer not listed as a joystick. It also implements
   `res_android_spawn`, which calls `ResActivity.spawnPeer` through JNI.
+  Performance: while the app is in front the Adreno clocks are held up
+  (`KGSL_PROP_PWRCTRL` on `/dev/kgsl-3d0`, after libadrenotools;
+  `RES_ADRENO_TURBO=0` turns it off) and an ADPF session (`APerformanceHint`,
+  resolved with `dlsym`, after dod3-recomp; `RES_ADPF=0`) is told each frame's
+  work time; both are released in the background and at exit. More defaults:
+  the present thread, `PS3RECOMP_ENG_TEXHASH_BACKOFF=3`, `RES_UNLOCK_FPS=1`
+  with `RES_FPS_CAP=30`, and `PS3_FRAMECLOCK_US=500`.
+- **`patches.cpp`**: on Linux and Android `res_campaign_frame` paces play to
+  `RES_FPS_CAP` (sleep, then yield up to the deadline; a late frame starts the
+  next one at once instead of catching up), so a frame just over 33 ms does not
+  drop the game to 20 fps on the vblank; it also reports the frame's work to
+  ADPF. The Mac path is unchanged. **`main.cpp`** registers the frame-clock
+  thread and, outside play (menus, movies), reports the time between presents;
+  **`spinwait.cpp`** reads the ARM counter on Android.
 - **`res_touch.cpp`** (new): the on-screen controls' state from
   `TouchPad.java`, presented as an SDL virtual game controller, so cellPad
   reads it like any pad; detached while a physical controller is connected.
+  The triggers rest at -32768: SDL scales a virtual trigger from the full
+  axis range, so a resting 0 read as half pulled and L2/R2 stayed held.
 
 ### The app (`android/`)
 
@@ -1017,9 +1076,12 @@ the Mac build is unchanged except for the thread-join fix below.
   stored uncompressed (`extractNativeLibs="false"`).
 - **`app/java/.../ResActivity.java`, `ResGameActivity.java`**: SDL 2.32's
   `SDLActivity` with the library list (`c++_shared`, `SDL2`, the game), the
-  `--env` arguments and `spawnPeer`; **`TouchPad.java`**: the on-screen pad
-  (floating left stick, d-pad, face buttons, L1/L2/R1/R2, a right stick),
-  from the PES port, hidden by a physical controller.
+  `--env` arguments and `spawnPeer`; **`TouchPad.java`**: the on-screen pad,
+  from the PES port, hidden by a physical controller: floating left stick,
+  d-pad, face buttons, L1/L2/R1/R2/R3 with Resistance's actions on their
+  labels, and a look area instead of the PES port's second stick: a finger
+  dragged anywhere free on the right half turns the camera, the right stick
+  pushed in proportion to the finger's speed; a still finger stops the turn.
 - **`CMakeLists.txt`**: the NDK build: SDL2 as `libSDL2.so`, glslang with
   SPIRV-Tools (static, `-O2`), the toolkit with `PS3RECOMP_RSX_VULKAN=ON`, then
   `port/`.
