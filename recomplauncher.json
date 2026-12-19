@@ -3,8 +3,6 @@
   "format": 1,
   "name": "Resistance: Fall of Man",
   "repo": "erikomis/resistance-recomp",
-  "requires": ["start", "start.macos", "exit_codes", "settings.json", "settings.choices", "settings.slider", "settings.groups"],
-  "min": "0.90.0-beta.27",
   "game": {
     "kind": "iso_or_folder",
     "label": "Your own Resistance: Fall of Man disc, the US release BCUS98107: a decrypted .iso of it, or its folder (the one with PS3_GAME in it, or PS3_GAME itself).",
@@ -16,8 +14,7 @@
   "prepare": {
     "program": ["Resistance Launcher.app/Contents/MacOS/resistance-launcher"],
     "args": ["--prepare", "--game", "{game}"],
-    "label": "Building the game from your disc (10 to 30 minutes, longer on a slow connection)",
-    "timeout": 7200
+    "label": "Building the game from your disc (10 to 30 minutes, longer on a slow connection)"
   },
   "start": {
     "program": ["Resistance Launcher.app/Contents/MacOS/resistance-launcher"],

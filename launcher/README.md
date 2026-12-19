@@ -298,7 +298,7 @@ event loop or checks for an app update.
   image for `PS3_DISC.SFB`, then the launcher checks the copy itself (the
   `.iso` is read without mounting it: `PS3_GAME/PARAM.SFO` must say
   `BCUS98107`; a folder may be the disc's top or `PS3_GAME`).
-- **The setup** (`prepare`, timeout 2 h):
+- **The setup** (`prepare`):
   `Resistance Launcher.app/Contents/MacOS/resistance-launcher --prepare --game <disc>`.
   It does what Home's **Install the game** does, with the same code
   (`install_job`, `pump_child`): the disc checked and remembered in
