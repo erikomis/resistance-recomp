@@ -134,6 +134,39 @@
       "defaults": { "aniso": "0" }
     },
     {
+      "id": "fov",
+      "label": "Field of view",
+      "help": "Widens the campaign camera.",
+      "group": "Graphics",
+      "choices": [
+        { "label": "Game default (1.0)", "set": { "fov": "\"\"" } },
+        { "label": "Wide (0.85)", "set": { "fov": "\"0.85\"" } },
+        { "label": "Extended (0.7)", "set": { "fov": "\"0.7\"" } }
+      ],
+      "defaults": { "fov": "\"\"" }
+    },
+    {
+      "id": "game_lang",
+      "label": "Game language",
+      "help": "Console language reported to the game for menus and subtitles (PS3_LANG).",
+      "group": "System",
+      "choices": [
+        { "label": "System default", "set": { "gameLang": "\"\"" } },
+        { "label": "English (US)", "set": { "gameLang": "\"en-us\"" } },
+        { "label": "English (UK)", "set": { "gameLang": "\"en-gb\"" } },
+        { "label": "Português (Portugal)", "set": { "gameLang": "\"pt-pt\"" } },
+        { "label": "Português (Brasil)", "set": { "gameLang": "\"pt-br\"" } },
+        { "label": "Español", "set": { "gameLang": "\"es\"" } },
+        { "label": "Français", "set": { "gameLang": "\"fr\"" } },
+        { "label": "Deutsch", "set": { "gameLang": "\"de\"" } },
+        { "label": "Italiano", "set": { "gameLang": "\"it\"" } },
+        { "label": "日本語", "set": { "gameLang": "\"ja\"" } },
+        { "label": "한국어", "set": { "gameLang": "\"ko\"" } },
+        { "label": "Русский", "set": { "gameLang": "\"ru\"" } }
+      ],
+      "defaults": { "gameLang": "\"\"" }
+    },
+    {
       "id": "input_mode",
       "label": "What controls the game",
       "group": "Controls",
@@ -200,16 +233,34 @@
       "defaults": { "audioMute": "false" }
     }
   ],
+  "system": {
+    "macos": {
+      "graphics": {
+        "metal": "3"
+      },
+      "minimum": {
+        "cpu": "Apple Silicon (arm64)",
+        "storage": "4 GB"
+      }
+    }
+  },
   "saves": [
     "{home}/Library/Application Support/resistance-recomp/gamedata/dev_hdd0/home/00000001/savedata"
   ],
   "folders": {
     "saves": [{ "path": "{home}/Library/Application Support/resistance-recomp/gamedata/dev_hdd0/home/00000001/savedata" }],
     "logs": [{ "path": "{home}/Library/Application Support/resistance-recomp" }],
+    "mods": [{ "path": "{home}/Library/Application Support/resistance-recomp/mods" }],
     "online": [{ "path": "{home}/Library/Application Support/resistance-recomp/online" }],
     "launcher": [{ "path": "{install}" }]
   },
   "actions": [
+    {
+      "id": "mods",
+      "label": "Open Mods Folder",
+      "help": "Texture packs placed in this folder can be enabled from the Resistance Launcher Graphics tab.",
+      "open": "mods"
+    },
     {
       "id": "online_id",
       "label": "Online ID (Resistance Launcher)",

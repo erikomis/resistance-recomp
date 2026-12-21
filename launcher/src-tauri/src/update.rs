@@ -246,9 +246,11 @@ fn fetch_latest() -> Result<Option<Manifest>, String> {
     }
 }
 
-/// `RES_NO_UPDATE_CHECK` set to anything but empty or 0.
+/// `RES_NO_UPDATE_CHECK` set to anything but empty or 0, or launched under
+/// RecompLauncher (`RECOMPLAUNCHER=1`), which manages updates itself.
 pub fn disabled() -> bool {
     std::env::var_os("RES_NO_UPDATE_CHECK").is_some_and(|v| !v.is_empty() && v != "0")
+        || std::env::var_os("RECOMPLAUNCHER").is_some_and(|v| v == "1")
 }
 
 /// Why the bundle at `bundle` cannot be replaced in place (see AppUpdate).

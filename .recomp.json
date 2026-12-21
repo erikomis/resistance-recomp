@@ -12,5 +12,5 @@
     "Android"
   ],
   "toolchain": "ps3recomp",
-  "notes": "Public alpha for Apple silicon Macs. All 30 levels load, but the campaign has only been played by hand through Cheshire; later progression is untested. Android (arm64, Vulkan) is experimental: built from source, tested on one Snapdragon 8s Gen 4 tablet, with known rendering and performance bugs; no APK is published."
+  "notes": "Public alpha for Apple silicon Macs. All 30 levels load, with the campaign played by hand through Somerset. Android (arm64, Vulkan) is experimental: built from source, tested on Snapdragon 8s Gen 4 / Adreno 825 with wide-target rendering fixes, Adreno Turbo, ADPF, 30 fps frame pacing, and RecompLauncher Android intent/TV metadata; no public APK is bundled."
 }
