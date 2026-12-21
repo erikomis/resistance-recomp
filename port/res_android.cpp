@@ -432,6 +432,7 @@ void res_android_setup(int* argc, char*** argv)
      * app's own <root>/tmp (main.cpp reads it and then deletes it). */
     static const char* const kSpawnVars[] = {
         "PS3_BOOT_PATH", "PS3_ARGV", "RES_SPAWN_DATA", "RES_LEVEL", "RES_GAME_VERSION",
+        "RECOMPLAUNCHER", "RL_SESSION",
     };
     for (int i = 1; i + 1 < *argc; i++) {
         if (strcmp((*argv)[i], "--env") != 0) continue;
@@ -459,6 +460,10 @@ void res_android_setup(int* argc, char*** argv)
             allowed = realpath(v.c_str(), real) && realpath(t.c_str(), tmpdir) &&
                       strncmp(real, tmpdir, strlen(tmpdir)) == 0 && real[strlen(tmpdir)] == '/';
         }
+        if (allowed && k == "RECOMPLAUNCHER") allowed = (v == "1");
+        if (allowed && k == "RL_SESSION")
+            allowed = v.compare(0, 4, "tcp:") == 0 && v.size() <= 256 &&
+                      v.find_first_of("\r\n") == std::string::npos;
         if (!allowed) {
             printf("[android] spawn env ignored: %s\n", k.c_str());
             continue;
@@ -560,7 +565,7 @@ extern "C" void res_android_spawn(const char* target, const char* boot_path,
     if (boot_path && *boot_path) env.push_back(std::string("PS3_BOOT_PATH=") + boot_path);
     if (argv_list && *argv_list) env.push_back(std::string("PS3_ARGV=") + argv_list);
     if (data_file && *data_file) env.push_back(std::string("RES_SPAWN_DATA=") + data_file);
-    for (const char* k : { "RES_LEVEL", "RES_GAME_VERSION" })
+    for (const char* k : { "RES_LEVEL", "RES_GAME_VERSION", "RECOMPLAUNCHER", "RL_SESSION" })
         if (const char* v = getenv(k); v && *v) env.push_back(std::string(k) + "=" + v);
 
     JNIEnv* jni = (JNIEnv*)SDL_AndroidGetJNIEnv();

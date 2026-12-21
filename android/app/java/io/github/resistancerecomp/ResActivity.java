@@ -15,10 +15,10 @@ import org.libsdl.app.SDLActivity;
 
 /**
  * SDL's activity with the front end: libmain.so is the recompiled EBOOT
- * (port/, RES_ANDROID_LIB=main). The campaign is game.self, another
+ * (project/, RES_ANDROID_LIB=main). The campaign is game.self, another
  * recompiled executable: ResGameActivity runs it (libgame.so) in its own
  * process. sys_game_process_exitspawn calls spawnPeer from native code
- * (port/res_android.cpp) to start the other one, then ends this process.
+ * (project/res_android.cpp) to start the other one, then ends this process.
  */
 public class ResActivity extends SDLActivity {
     static final String EXTRA_ENV = "res_env";
@@ -52,22 +52,36 @@ public class ResActivity extends SDLActivity {
         return new String[] { "c++_shared", "SDL2", gameLibrary() };
     }
 
-    /** The spawn's environment, as "--env NAME=value" pairs (res_android.cpp). */
+    /** The spawn's environment, as "--env NAME=value" pairs (res_android.cpp).
+     *  Also forwards RecompLauncher Android launch extras (RECOMPLAUNCHER,
+     *  RL_SESSION) without requiring the internal exitspawn token. */
     @Override
     protected String[] getArguments() {
         Intent i = getIntent();
-        String[] env = i != null ? i.getStringArrayExtra(EXTRA_ENV) : null;
-        if (env == null) return new String[0];
-        if (!takeToken(i.getStringExtra(EXTRA_TOKEN))) {
-            android.util.Log.w("Resistance", "spawn environment without a valid token ignored");
-            return new String[0];
+        if (i == null) return new String[0];
+        java.util.ArrayList<String> out = new java.util.ArrayList<>();
+        String rlFlag = i.getStringExtra("RECOMPLAUNCHER");
+        if ("1".equals(rlFlag)) {
+            out.add("--env");
+            out.add("RECOMPLAUNCHER=1");
         }
-        String[] args = new String[env.length * 2];
-        for (int k = 0; k < env.length; k++) {
-            args[2 * k] = "--env";
-            args[2 * k + 1] = env[k];
+        String rlSession = i.getStringExtra("RL_SESSION");
+        if (rlSession != null && rlSession.startsWith("tcp:") && rlSession.length() <= 256) {
+            out.add("--env");
+            out.add("RL_SESSION=" + rlSession);
         }
-        return args;
+        String[] env = i.getStringArrayExtra(EXTRA_ENV);
+        if (env != null) {
+            if (!takeToken(i.getStringExtra(EXTRA_TOKEN))) {
+                android.util.Log.w("Resistance", "spawn environment without a valid token ignored");
+            } else {
+                for (int k = 0; k < env.length; k++) {
+                    out.add("--env");
+                    out.add(env[k]);
+                }
+            }
+        }
+        return out.toArray(new String[0]);
     }
 
     /** Called from native code on a guest thread: start the other executable. */

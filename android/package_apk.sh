@@ -51,10 +51,23 @@ javac -nowarn --release 11 -encoding UTF-8 -cp "$JAR" -d "$out/classes" \
 "$BT/d8" --release --min-api 31 --lib "$JAR" --output "$out/stage" $(find "$out/classes" -name '*.class') \
     || die "d8 failed"
 
+RELEASE_MODE=0
+DO_INSTALL=0
+for arg in "$@"; do
+    case "$arg" in
+        --release) RELEASE_MODE=1 ;;
+        --install) DO_INSTALL=1 ;;
+    esac
+done
+VER=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$APP/AndroidManifest.xml" | head -n 1)
+[ -z "$VER" ] && VER="0.2.0"
+
 echo "package: resources"
 "$BT/aapt2" compile --dir "$APP/res" -o "$out/res.zip" || die "aapt2 compile failed"
+AAPT_FLAGS=(--min-sdk-version 31 --target-sdk-version 35)
+[ "$RELEASE_MODE" = "0" ] && AAPT_FLAGS+=(--debug-mode)
 "$BT/aapt2" link -o "$out/base.apk" -I "$JAR" --manifest "$APP/AndroidManifest.xml" \
-    --min-sdk-version 31 --target-sdk-version 35 --debug-mode "$out/res.zip" || die "aapt2 link failed"
+    "${AAPT_FLAGS[@]}" "$out/res.zip" || die "aapt2 link failed"
 
 S=$out/stage/lib/arm64-v8a
 if [ -n "$PH" ]; then
@@ -79,20 +92,31 @@ cp "$out/base.apk" "$out/unaligned.apk"
     || die "zip failed"
 "$BT/zipalign" -P 16 -f 4 "$out/unaligned.apk" "$out/aligned.apk" || die "zipalign failed"
 
-ks=$HOME/.android/debug.keystore
-if [ ! -f "$ks" ]; then
-    mkdir -p "$HOME/.android"
-    keytool -genkeypair -keystore "$ks" -storepass android -keypass android -alias androiddebugkey \
-        -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1 \
-        || die "keytool failed"
+if [ "$RELEASE_MODE" = "1" ]; then
+    ks=${RES_ANDROID_KEYSTORE:-}
+    alias=${RES_ANDROID_KEY_ALIAS:-resistance}
+    kspass=${RES_ANDROID_KS_PASS:-}
+    [ -n "$ks" ] && [ -f "$ks" ] || die "--release requires RES_ANDROID_KEYSTORE pointing to your release keystore"
+    [ -n "$kspass" ] || die "--release requires RES_ANDROID_KS_PASS (e.g. env:VAR or file:/path)"
+    apk=$OUTD/ResistanceRecomp-v${VER}-android-arm64.apk
+    "$BT/apksigner" sign --ks "$ks" --ks-key-alias "$alias" --ks-pass "$kspass" --out "$apk" "$out/aligned.apk" \
+        || die "apksigner release sign failed"
+else
+    ks=$HOME/.android/debug.keystore
+    if [ ! -f "$ks" ]; then
+        mkdir -p "$HOME/.android"
+        keytool -genkeypair -keystore "$ks" -storepass android -keypass android -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1 \
+            || die "keytool failed"
+    fi
+    apk=$OUTD/resistance.apk
+    "$BT/apksigner" sign --ks "$ks" --ks-pass pass:android --key-pass pass:android --out "$apk" "$out/aligned.apk" \
+        || die "apksigner failed"
 fi
-apk=$OUTD/resistance.apk
-"$BT/apksigner" sign --ks "$ks" --ks-pass pass:android --key-pass pass:android --out "$apk" "$out/aligned.apk" \
-    || die "apksigner failed"
 "$BT/zipalign" -c -P 16 4 "$apk" || die "the APK is not 16 KB aligned"
 echo "package: $apk ($(du -h "$apk" | cut -f1))"
 
-if [ "$1" = "--install" ]; then
+if [ "$DO_INSTALL" = "1" ]; then
     adb install -r -g "$apk" || die "adb install failed"
     echo "package: installed io.github.resistancerecomp"
 fi
