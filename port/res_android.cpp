@@ -343,6 +343,51 @@ extern "C" void ps3_android_adpf_frame(int64_t target_ns, int64_t actual_ns)
     s_adpf_last_report_ns = now_ns;
 }
 
+/* CPU time (ns) the busiest registered thread ran since the previous call
+ * (-1 when none is known yet), for RES_ADPF_ACTUAL=cpu: ADPF then sees the
+ * work of the thread that bounds the frame, not the wall time between frames,
+ * which counts every wait as work and below 30 fps reads as late on every
+ * frame (the session keeps raising clocks: heat). From inFAMOUS 1's port. */
+static int64_t adpf_thread_cpu_ns(int32_t tid)
+{
+    /* MAKE_THREAD_CPUCLOCK(tid, CPUCLOCK_SCHED), linux/posix-timers.h */
+    const clockid_t cid = (clockid_t)((~(unsigned)tid << 3) | 6u);
+    struct timespec ts;
+    if (clock_gettime(cid, &ts) != 0) return -1;
+    return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
+}
+
+extern "C" int64_t ps3_android_adpf_busiest_cpu_ns(void)
+{
+    static int32_t tids[kAdpfMaxTids];
+    static int64_t last[kAdpfMaxTids];
+    int32_t cur[kAdpfMaxTids];
+    int n;
+    {
+        std::lock_guard<std::mutex> lk(s_adpf_mu);
+        n = s_adpf_num_tids;
+        for (int i = 0; i < n; i++) cur[i] = s_adpf_tids[i];
+    }
+    int64_t best = -1;
+    for (int i = 0; i < n; i++) {
+        const int64_t c = adpf_thread_cpu_ns(cur[i]);
+        if (c < 0) continue;
+        int slot = -1, free_slot = -1;
+        for (int j = 0; j < kAdpfMaxTids; j++) {
+            if (tids[j] == cur[i]) { slot = j; break; }
+            if (!tids[j] && free_slot < 0) free_slot = j;
+        }
+        if (slot < 0) {
+            if (free_slot >= 0) { tids[free_slot] = cur[i]; last[free_slot] = c; }
+            continue;
+        }
+        const int64_t d = c - last[slot];
+        last[slot] = c;
+        if (d > best) best = d;
+    }
+    return best;
+}
+
 extern "C" void ps3_android_adpf_reset_clock(void)
 {
     std::lock_guard<std::mutex> lk(s_adpf_mu);
@@ -513,6 +558,21 @@ void res_android_setup(int* argc, char*** argv)
      * contents are checked less often. */
     set_default("PS3RECOMP_RSX_PRESENT_THREAD", "1");
     set_default("PS3RECOMP_ENG_TEXHASH_BACKOFF", "3");
+    /* The scene's 2x1 antialiased target at pixel width (1280x720, not the
+     * 2560x720 sample grid; rsx_dispatch.c). The Adreno driver's tile binning
+     * breaks on the wide target (white trunks, a block mosaic on the right
+     * half), and its workaround, one draw per render pass there, cost the
+     * RSX thread most of its time: gate view 24.8 -> 29.3 fps, clean in video
+     * and shots. The engine reads the narrow target where the game asks for
+     * the wide one, so fog and grading are unchanged. PS3RECOMP_NO_2X_AA=0 in
+     * env.txt brings the 2x AA back. From the Resistance 2 port. */
+    set_default("PS3RECOMP_NO_2X_AA", "1");
+    /* With no 2560-wide target left, the Adreno workaround of a separate
+     * submission every 32 draws is no longer needed: one per batch. RSX thread
+     * 19.6 -> 18.1 ms a frame, the cliff and the tree trunks where the bug
+     * showed clean in video and shots. VK_SUB_BATCH_MAX=32 in env.txt brings
+     * it back. */
+    set_default("VK_SUB_BATCH_MAX", "0");
     /* 120 Hz vblank + real-time timesteps (RES_UNLOCK_FPS=1) paired with our
      * 30.0 FPS frame pacer (RES_FPS_CAP=30) keeps gameplay locked at 30 FPS
      * without halving to 20 FPS when a frame occasionally crosses 33.3 ms. */
@@ -528,11 +588,35 @@ void res_android_setup(int* argc, char*** argv)
     /* The WWS job manager's stale descriptor copy (spu_channels.c) hangs
      * physics within minutes here: 8 cores for 20+ host threads. */
     set_default("SPU_WWS_DESC_REFRESH", "1");
+    /* The main thread's WWS job waits sleep in WFE on the job flags instead of
+     * spinning through the delay function (flagwait.cpp res_job_wait). */
+    set_default("RES_JOB_WAIT", "1");
+    /* Resident index lists, and engine draws that rebind only the two dynamic
+     * uniform buffers instead of all 34 descriptors (Adreno copies every
+     * descriptor of a bound set). 12/26 tablet: l52 29.7/29.0 fps vs 27-28.7,
+     * l41 28.0 vs 27.2 at the same clock; level 41 video clean. */
+    set_default("VK_INDEX_CACHE", "1");
+    set_default("VK_DS_SPLIT", "1");
     /* No keyboard on a tablet: SDL controllers only. */
     set_default("PAD_NO_KEYBOARD", "1");
     /* Carried over from the PES port's defaults (its audio buffer); this
      * toolkit does not read it. */
     set_default("AUDIO_ELASTIC", "16");
+    /* The raw-SPU freeze (~7% of runs: a stale command block run as code)
+     * is gone with the fresh command fetch and the write-back guard
+     * (spu_channels.c); every run since 12/23 with both: 0 hangs. */
+    set_default("RES_RAWSPU_REFETCH", "1");
+    set_default("RES_RAWSPU_WB_GUARD", "1");
+    /* Present at most 1200 lines tall (the panel is 1840): the game still
+     * renders 720p, only the final upscale is cheaper. */
+    set_default("PS3RECOMP_VK_SWAPCHAIN_MAX_H", "1200");
+    /* 2x AA on the narrow scene target through
+     * VK_EXT_multisampled_render_to_single_sampled (resolved in the tile, no
+     * wide target for the Adreno binning bug), with per-sample shading for
+     * alpha-tested cut-outs (fences, gratings): the distant shimmer is gone,
+     * cost within noise (l52 28.4 vs 29.1, l41 26.7 vs 27.1 fps). Off by
+     * itself where the device lacks the extension. =0 in env.txt: no AA. */
+    set_default("PS3RECOMP_VK_AA_MSRTSS", "1");
 
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");

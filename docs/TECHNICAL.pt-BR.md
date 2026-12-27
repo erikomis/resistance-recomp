@@ -1112,6 +1112,46 @@ do join de threads abaixo.
   virtual a partir da faixa inteira do eixo, então um 0 em repouso era lido
   como meio apertado e o L2/R2 ficavam pressionados.
 
+### Trabalho de desempenho (dezembro de 2026)
+
+Medido no tablet (Adreno 825, 8 núcleos) com o mesmo clock de CPU, sem
+baixar nenhuma configuração gráfica. Tudo está no patch e em `port/`; o que
+não aparece como padrão continua opcional.
+
+- **Opções de build** (`android/CMakeLists.txt`, ligadas salvo indicação): os
+  laços de espera do SPU traduzido esperam em vez de girar
+  (`RES_SPU_COUNTDOWN`); registradores do SPU como variáveis locais de C onde
+  compensa (`RES_SPU_PROMOTE_REGS`/`_SELECT`, fora das imagens raw-SPU e
+  capturadas); operações de ponto flutuante do SPU nativas e relaxadas, sem a
+  checagem de FPCR por operação (`RES_SPU_FP_RELAXED`, `RES_SPU_FP_HOIST`),
+  com as duas imagens que precisam no caminho exato ou protegido; as esperas
+  de flag de job da thread principal em `WFE` (`RES_PPU_FLAG_WAIT`,
+  `port/flagwait.cpp`). Desligadas por padrão, ligadas nos builds medidos:
+  `RES_PPU_MEM_GATE` (loads e stores traduzidos checados por um byte da
+  tabela de páginas) e `RES_SPU_NEON_LEAN`.
+- **Padrões no Android** (`port/res_android.cpp`, o `env.txt` sobrepõe):
+  `RES_JOB_WAIT=1`, `VK_INDEX_CACHE=1`, `VK_DS_SPLIT=1`, `VK_SUB_BATCH_MAX=0`,
+  `RES_RAWSPU_REFETCH=1`, `RES_RAWSPU_WB_GUARD=1`,
+  `PS3RECOMP_VK_SWAPCHAIN_MAX_H=1200` e antialiasing por
+  `VK_EXT_multisampled_render_to_single_sampled` (`PS3RECOMP_VK_AA_MSRTSS=1`)
+  no lugar dos alvos supersampled 2x (`PS3RECOMP_NO_2X_AA=1`).
+- **`port/spinwait.cpp`**: o estado de cada espera fica numa tabela indexada
+  pelo contexto da thread do guest em vez de `thread_local` (cada acesso era
+  uma chamada ao resolvedor de TLS na biblioteca compartilhada, 5,8% da
+  thread principal); as esperas de job vão para `WFE` (`RES_JOB_WAIT_US=N`
+  limita isso aos primeiros N us); folga de timer de 1 us nos sleeps
+  (`PS3_TB_SLACK_NS`).
+- **`port/patches.cpp`**: `RES_ADPF_TARGET_PCT` e `RES_ADPF_ACTUAL=cpu|hybrid`
+  (informa ao ADPF o tempo de CPU da thread mais ocupada), `RES_TIMERSLACK_NS`
+  para o cadenciador. **`port/main.cpp`**: `RES_RSX_CPUS`, `RES_RSX_UCLAMP` e
+  `RES_SPU_CPUS` (conjuntos de núcleos como `noslow` ou `2-6`) posicionam as
+  threads do RSX e dos SPUs; com `PS3_GCM_DOORBELL=1` o relógio de quadros
+  dorme até o guest dar trabalho ao RSX ou até o próximo vblank.
+- **Opcionais do toolkit em teste** (todos desligados por padrão):
+  `SPURS_SLOT_WAKE` (acorda um worker do SPURS em vez de todos),
+  `SPURS_POKE`, `SPURS_PM_SPIN_US`, `PS3_USLEEP_WFE_US`. As escritas de
+  report/label do RSX agora sinalizam quem espera com `SEV` (sempre ligado).
+
 ### O app (`android/`)
 
 - **`app/AndroidManifest.xml`**: pacote `io.github.resistancerecomp`, Vulkan

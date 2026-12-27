@@ -66,6 +66,131 @@ endif()
 list(LENGTH RECOMP_SOURCES RECOMP_SOURCE_COUNT)
 message(STATUS "Lifted sources:  ${RECOMP_SOURCE_COUNT} file(s)")
 
+# RES_PPU_FLAG_WAIT (set by the Android build): the main thread's job-flag wait
+# (func_000B7DFC, game.self v1.7) sleeps on the flag with WFE instead of
+# spinning (port/flagwait.cpp). tools/ppu_entry_hooks.py copies the TU that
+# defines its delay function (func_000B7C68) into the build directory with an
+# entry hook; the lift is not touched. Runs before RES_PPU_REG_LOCALS, which
+# then rewrites the hooked copy.
+if(RES_PPU_FLAG_WAIT)
+    if(NOT Python3_EXECUTABLE)
+        find_package(Python3 3.10 COMPONENTS Interpreter REQUIRED)
+    endif()
+    set(_fw_dir "${CMAKE_CURRENT_BINARY_DIR}/ppu_entry_hooks")
+    set(_fw_tool "${PS3RECOMP_DIR}/tools/ppu_entry_hooks.py")
+    file(MAKE_DIRECTORY "${_fw_dir}")
+    # FUNC=HOOK: func_000B7C68 is the job-flag wait's delay; func_000D8718 the
+    # delay of the wait for SPU job progress (func_00088BAC), among others --
+    # res_spu_progress_wait acts only on that caller.
+    set(_fw_hooks func_000B7C68=res_flag_wait func_000D8718=res_spu_progress_wait)
+    set(_fw_sources)
+    foreach(_h IN LISTS _fw_hooks)
+        string(REGEX REPLACE "=.*" "" _f "${_h}")
+        set(_fw_found_${_f} 0)
+    endforeach()
+    foreach(_src IN LISTS RECOMP_SOURCES)
+        get_filename_component(_name "${_src}" NAME)
+        set(_fw_args)
+        if(_name MATCHES "^ppu_recomp_[0-9]+\\.cpp$")
+            foreach(_h IN LISTS _fw_hooks)
+                string(REGEX REPLACE "=.*" "" _f "${_h}")
+                file(STRINGS "${_src}" _fw_hit REGEX "^void ${_f}\\(ppu_context\\* ctx\\) {$")
+                if(_fw_hit)
+                    list(APPEND _fw_args --hook "${_h}")
+                    math(EXPR _fw_found_${_f} "${_fw_found_${_f}} + 1")
+                endif()
+            endforeach()
+        endif()
+        if(_fw_args)
+            add_custom_command(
+                OUTPUT "${_fw_dir}/${_name}"
+                COMMAND "${Python3_EXECUTABLE}" "${_fw_tool}" "${_src}" -o "${_fw_dir}/${_name}" ${_fw_args}
+                DEPENDS "${_src}" "${_fw_tool}"
+                COMMENT "PPU entry hooks: ${_name}"
+                VERBATIM)
+            list(APPEND _fw_sources "${_fw_dir}/${_name}")
+        else()
+            list(APPEND _fw_sources "${_src}")
+        endif()
+    endforeach()
+    foreach(_h IN LISTS _fw_hooks)
+        string(REGEX REPLACE "=.*" "" _f "${_h}")
+        if(NOT _fw_found_${_f} EQUAL 1)
+            message(FATAL_ERROR "RES_PPU_FLAG_WAIT: ${_f} defined in ${_fw_found_${_f}} lifted TUs (want 1)")
+        endif()
+    endforeach()
+    set(RECOMP_SOURCES ${_fw_sources})
+    message(STATUS "PPU flag wait:   on (${_fw_dir}: ${_fw_hooks})")
+endif()
+
+# RES_PPU_REG_LOCALS (set by the Android build): compile each lifted function
+# with the guest registers it touches in C locals instead of ctx->gpr[] etc.
+# tools/ppu_reg_locals.py rewrites a copy of every ppu_recomp_NNN.cpp into the
+# build directory; the lift itself is not touched, and the copy is remade when
+# the lift or the pass changes. Registers are written back to the context
+# before anything that can see it (calls, syscalls, returns) and re-read after,
+# so the runtime sees the same context at every such point. Checked function
+# by function against the original with a differential fuzz (0 mismatches over
+# the v1.7 game's 12 TUs with strict FP; without strict FP the only differences
+# are signaling-NaN quiet bits, where the rewrite is the closer one to Cell).
+if(RES_PPU_REG_LOCALS)
+    if(NOT Python3_EXECUTABLE)
+        find_package(Python3 3.10 COMPONENTS Interpreter REQUIRED)
+    endif()
+    set(_rl_dir "${CMAKE_CURRENT_BINARY_DIR}/ppu_reg_locals")
+    set(_rl_tool "${PS3RECOMP_DIR}/tools/ppu_reg_locals.py")
+    file(MAKE_DIRECTORY "${_rl_dir}")
+    set(_rl_sources)
+    foreach(_src IN LISTS RECOMP_SOURCES)
+        get_filename_component(_name "${_src}" NAME)
+        if(_name MATCHES "^ppu_recomp_[0-9]+\\.cpp$")
+            add_custom_command(
+                OUTPUT "${_rl_dir}/${_name}"
+                COMMAND "${Python3_EXECUTABLE}" "${_rl_tool}" "${_src}" -o "${_rl_dir}/${_name}"
+                DEPENDS "${_src}" "${_rl_tool}"
+                COMMENT "PPU registers as locals: ${_name}"
+                VERBATIM)
+            list(APPEND _rl_sources "${_rl_dir}/${_name}")
+        else()
+            list(APPEND _rl_sources "${_src}")
+        endif()
+    endforeach()
+    set(RECOMP_SOURCES ${_rl_sources})
+    message(STATUS "PPU reg locals:  on (${_rl_dir})")
+endif()
+
+# RES_PPU_MUSTTAIL (Android build, opt-in): every guest tail call the lifter
+# writes as a trampoline store + return becomes [[clang::musttail]] return
+# func(ctx), and DRAIN_TRAMPOLINE after each call becomes empty
+# (tools/ppu_musttail.py, idea from K2XPC via the inFAMOUS 2 port). Only lifted
+# code sets the trampoline, so every lifted TU goes through it; runs last, on
+# the outputs of the passes above. TU 011: blr 5066 -> 0, -2% instructions.
+if(RES_PPU_MUSTTAIL)
+    if(NOT Python3_EXECUTABLE)
+        find_package(Python3 3.10 COMPONENTS Interpreter REQUIRED)
+    endif()
+    set(_mt_dir "${CMAKE_CURRENT_BINARY_DIR}/ppu_musttail")
+    set(_mt_tool "${PS3RECOMP_DIR}/tools/ppu_musttail.py")
+    file(MAKE_DIRECTORY "${_mt_dir}")
+    set(_mt_sources)
+    foreach(_src IN LISTS RECOMP_SOURCES)
+        get_filename_component(_name "${_src}" NAME)
+        if(_name MATCHES "^ppu_recomp_[0-9]+\\.cpp$")
+            add_custom_command(
+                OUTPUT "${_mt_dir}/${_name}"
+                COMMAND "${Python3_EXECUTABLE}" "${_mt_tool}" "${_src}" -o "${_mt_dir}/${_name}"
+                DEPENDS "${_src}" "${_mt_tool}"
+                COMMENT "PPU musttail: ${_name}"
+                VERBATIM)
+            list(APPEND _mt_sources "${_mt_dir}/${_name}")
+        else()
+            list(APPEND _mt_sources "${_src}")
+        endif()
+    endforeach()
+    set(RECOMP_SOURCES ${_mt_sources})
+    message(STATUS "PPU musttail:    on (${_mt_dir})")
+endif()
+
 # ---------------------------------------------------------------------------
 # ps3recomp runtime library
 # ---------------------------------------------------------------------------
@@ -156,6 +281,98 @@ elseif(PORT_ENABLE_SPU)
     if(SPU_LIFTED)
         list(LENGTH SPU_LIFTED SPU_IMAGE_COUNT)
         message(STATUS "Lifted SPU:      ${SPU_IMAGE_COUNT} image(s)")
+        # RES_SPU_COUNTDOWN (set by the Android build): the SPU code's bare
+        # countdown delay loops become spu_countdown() (runtime/spu/
+        # spu_countdown.h: same registers, and the wait sleeps in WFE until
+        # the reserved line changes instead of spinning a core). The rewrite
+        # goes to a copy in the build directory; the lift is not touched.
+        if(RES_SPU_COUNTDOWN)
+            if(NOT Python3_EXECUTABLE)
+                find_package(Python3 3.10 COMPONENTS Interpreter REQUIRED)
+            endif()
+            set(_cd_tool "${PS3RECOMP_DIR}/tools/spu_countdown.py")
+            set(_cd_sources)
+            foreach(_src IN LISTS SPU_LIFTED)
+                get_filename_component(_img_dir "${_src}" DIRECTORY)
+                get_filename_component(_img "${_img_dir}" NAME)
+                set(_out "${CMAKE_CURRENT_BINARY_DIR}/spu_countdown/${_img}/spu_recomp.c")
+                add_custom_command(
+                    OUTPUT "${_out}"
+                    COMMAND "${Python3_EXECUTABLE}" "${_cd_tool}" "${_src}" "${_out}"
+                    DEPENDS "${_src}" "${_cd_tool}"
+                    COMMENT "SPU countdown loops: ${_img}"
+                    VERBATIM)
+                list(APPEND _cd_sources "${_out}")
+            endforeach()
+            set(SPU_LIFTED ${_cd_sources})
+            message(STATUS "SPU countdown:   on")
+        endif()
+        # RES_SPU_PROMOTE_REGS (Android build, opt-in): SPU registers a lifted
+        # function uses become C locals, written back to the context only
+        # around calls that can see it (tools/spu_promote_regs.py, the
+        # promote_registers pass of the Heavenly Sword port). Again a copy in
+        # the build directory, chained after RES_SPU_COUNTDOWN.
+        # RES_SPU_PROMOTE_SELECT (default ON): only where it pays, loops without a
+        # call in their body and register-dense straight-line functions (--select;
+        # job 0884 0x4608 369 -> 224 instructions per pass, see the tool).
+        if(RES_SPU_PROMOTE_REGS)
+            if(NOT Python3_EXECUTABLE)
+                find_package(Python3 3.10 COMPONENTS Interpreter REQUIRED)
+            endif()
+            set(_pr_tool "${PS3RECOMP_DIR}/tools/spu_promote_regs.py")
+            if(NOT DEFINED RES_SPU_PROMOTE_SELECT OR RES_SPU_PROMOTE_SELECT)
+                set(_pr_select "--select")
+            else()
+                set(_pr_select "")
+            endif()
+            set(_pr_sources)
+            foreach(_src IN LISTS SPU_LIFTED)
+                get_filename_component(_img_dir "${_src}" DIRECTORY)
+                get_filename_component(_img "${_img_dir}" NAME)
+                if(RES_SPU_PROMOTE_EXCLUDE AND _img MATCHES "${RES_SPU_PROMOTE_EXCLUDE}")
+                    list(APPEND _pr_sources "${_src}")
+                    continue()
+                endif()
+                set(_out "${CMAKE_CURRENT_BINARY_DIR}/spu_promote/${_img}/spu_recomp.c")
+                add_custom_command(
+                    OUTPUT "${_out}"
+                    COMMAND "${Python3_EXECUTABLE}" "${_pr_tool}" "${_src}" "${_out}"
+                            --header-dir "${SPU_DIR}/${_img}" ${_pr_select}
+                    DEPENDS "${_src}" "${_pr_tool}"
+                    COMMENT "SPU register promotion: ${_img}"
+                    VERBATIM)
+                list(APPEND _pr_sources "${_out}")
+            endforeach()
+            set(SPU_LIFTED ${_pr_sources})
+            message(STATUS "SPU promote:     on ${_pr_select}")
+        endif()
+        # RES_SPU_FP_HOIST (Android build, opt-in, with RES_SPU_FP_RELAXED): the
+        # relaxed float ops lose their per-op FPCR check (-DSPU_FP_RZ_HOISTED);
+        # tools/spu_fp_hoist.py puts SPU_FP_RZ() on entry, after labels and after
+        # anything that can change the mode, in each function with a float op.
+        # Chained last (after countdown and promotion).
+        if(RES_SPU_FP_HOIST AND RES_SPU_FP_RELAXED)
+            if(NOT Python3_EXECUTABLE)
+                find_package(Python3 3.10 COMPONENTS Interpreter REQUIRED)
+            endif()
+            set(_fh_tool "${PS3RECOMP_DIR}/tools/spu_fp_hoist.py")
+            set(_fh_sources)
+            foreach(_src IN LISTS SPU_LIFTED)
+                get_filename_component(_img_dir "${_src}" DIRECTORY)
+                get_filename_component(_img "${_img_dir}" NAME)
+                set(_out "${CMAKE_CURRENT_BINARY_DIR}/spu_fphoist/${_img}/spu_recomp.c")
+                add_custom_command(
+                    OUTPUT "${_out}"
+                    COMMAND "${Python3_EXECUTABLE}" "${_fh_tool}" "${_src}" "${_out}"
+                            --header-dir "${SPU_DIR}/${_img}"
+                    DEPENDS "${_src}" "${_fh_tool}"
+                    COMMENT "SPU FP mode hoist: ${_img}"
+                    VERBATIM)
+                list(APPEND _fh_sources "${_out}")
+            endforeach()
+            set(SPU_LIFTED ${_fh_sources})
+            message(STATUS "SPU FP hoist:    on")
+        endif()
         # The musttail indirect-branch fast path. Excluded from the runtime
         # library on purpose (see the SDK root CMakeLists): it must be built
         # here, by clang, or the tail call degrades to a plain call and a guest
@@ -183,6 +400,7 @@ set(RES_PORT_SOURCES
     patches.cpp
     mouselook.cpp
     spinwait.cpp
+    flagwait.cpp
     ${PS3RECOMP_SCAFFOLD}
     ${HLE_NID_TABLE}
     ${RECOMP_SOURCES}
@@ -202,7 +420,14 @@ if(ANDROID)
     target_link_libraries(${PROJECT_NAME} PRIVATE SDL2::SDL2 log android)
     # Android 15+ devices may use 16 KB pages: every LOAD segment must be aligned to it.
     # -Bsymbolic-functions binds internal runtime/PPU/SPU calls PC-relative without PLT indirection.
-    target_link_options(${PROJECT_NAME} PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--gc-sections" "-Wl,-Bsymbolic-functions")
+    # RES_PPU_DSO_LOCAL: -Bsymbolic binds data references inside the library
+    # too, so the linker can relax their GOT loads to PC-relative addresses
+    # (each library is its own process; nothing interposes on its globals).
+    if(RES_PPU_DSO_LOCAL)
+        target_link_options(${PROJECT_NAME} PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--gc-sections" "-Wl,-Bsymbolic")
+    else()
+        target_link_options(${PROJECT_NAME} PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--gc-sections" "-Wl,-Bsymbolic-functions")
+    endif()
 else()
     add_executable(${PROJECT_NAME} ${RES_PORT_SOURCES})
 endif()
@@ -217,6 +442,15 @@ endif()
 #                          they kept every guest register in memory around every
 #                          load and store. Turn it off for SPU_LS_WATCH,
 #                          SPU_SMC_WATCH or SPU_LS_LOWREAD.
+#   SPU_FP_NATIVE_ALWAYS -- (RES_SPU_FP_NATIVE_ALWAYS, Android opt-in) float
+#                          ops take the native round-to-zero path without the
+#                          run-time SPU_FP_NATIVE test (spu_helpers.h): the cold
+#                          calls behind that test spilled the vector registers
+#                          of whole loops.
+#   SPU_FP_RELAXED      -- (RES_SPU_FP_RELAXED, Android opt-in) single-precision
+#                          add/mul/fma as the bare NEON instruction in RZ with
+#                          flush-to-zero, without the exact path's fix-ups
+#                          (spu_helpers.h; RPCS3's "approximate xfloat").
 #   -O2                 -- the target-wide -O1 exists for the huge PPU TUs; the
 #                          SPU sources are small and decode-hot, so they get
 #                          full optimization. The last -O on the line wins.
@@ -226,11 +460,62 @@ if(SPU_SOURCES)
     if(RES_SPU_FAST)
         list(APPEND _spu_defs SPU_LS_NO_DBG)
     endif()
+    if(RES_SPU_FP_NATIVE_ALWAYS OR RES_SPU_FP_RELAXED)
+        list(APPEND _spu_defs SPU_FP_NATIVE_ALWAYS)
+        message(STATUS "SPU FP native:   always")
+    endif()
+    if(RES_SPU_FP_RELAXED)
+        list(APPEND _spu_defs SPU_FP_FZ)
+    endif()
+    # RES_SPU_NEON_LEAN (opt-in): shufb without its four rev32, the float
+    # compares as int32 NEON keys, generate-controls as one vector select
+    # (spu_helpers.h SPU_NEON_LEAN; runtime/spu/tests/test_spu_neon_lean.c).
+    if(RES_SPU_NEON_LEAN)
+        list(APPEND _spu_defs SPU_NEON_LEAN)
+        message(STATUS "SPU NEON lean:   on")
+    endif()
     set_source_files_properties(${SPU_SOURCES} PROPERTIES
         INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu"
         COMPILE_DEFINITIONS "${_spu_defs}")
     if(NOT MSVC OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         set_source_files_properties(${SPU_SOURCES} PROPERTIES COMPILE_OPTIONS "-O2")
+    endif()
+    # RES_SPU_FP_RELAXED: per image, after the common definitions above (which
+    # set_source_files_properties would otherwise overwrite). Images listed in
+    # RES_SPU_FP_RELAXED_EXCLUDE (a regex on the path) stay on the exact path:
+    # 3be5f75fbc4c loads 0x7FFFFFFE, an SPU extended-range float (~6.8e38, a
+    # "max distance" sentinel) that is a NaN to NEON, ahead of its float ops.
+    if(RES_SPU_FP_RELAXED)
+        set(_rx_n 0)
+        set(_rx_ex "${RES_SPU_FP_RELAXED_EXCLUDE}")
+        if(NOT _rx_ex)
+            set(_rx_ex "^$")
+        endif()
+        # RES_SPU_FP_RELAXED_GUARD (a regex on the path, before the exclusions):
+        # those images take the relaxed path with its two lane checks
+        # (SPU_FP_RELAXED_GUARD, spu_helpers.h): exact results, extended range
+        # included, at a fraction of the exact path's cost.
+        set(_rx_gd "${RES_SPU_FP_RELAXED_GUARD}")
+        set(_rx_gn 0)
+        foreach(_src IN LISTS SPU_SOURCES)
+            if(NOT _src MATCHES "spu_recomp\\.c$")
+                continue()
+            endif()
+            if(_rx_gd AND _src MATCHES "${_rx_gd}")
+                set_property(SOURCE "${_src}" APPEND PROPERTY COMPILE_DEFINITIONS SPU_FP_RELAXED SPU_FP_RELAXED_GUARD)
+                if(RES_SPU_FP_HOIST AND _src MATCHES "/spu_fphoist/")
+                    set_property(SOURCE "${_src}" APPEND PROPERTY COMPILE_DEFINITIONS SPU_FP_RZ_HOISTED)
+                endif()
+                math(EXPR _rx_gn "${_rx_gn} + 1")
+            elseif(NOT _src MATCHES "${_rx_ex}")
+                set_property(SOURCE "${_src}" APPEND PROPERTY COMPILE_DEFINITIONS SPU_FP_RELAXED)
+                if(RES_SPU_FP_HOIST AND _src MATCHES "/spu_fphoist/")
+                    set_property(SOURCE "${_src}" APPEND PROPERTY COMPILE_DEFINITIONS SPU_FP_RZ_HOISTED)
+                endif()
+                math(EXPR _rx_n "${_rx_n} + 1")
+            endif()
+        endforeach()
+        message(STATUS "SPU FP relaxed:  ${_rx_n} image(s) (bare NEON in RZ+FZ; exact: ${RES_SPU_FP_RELAXED_EXCLUDE}; guarded: ${_rx_gn} ${RES_SPU_FP_RELAXED_GUARD})")
     endif()
 endif()
 
@@ -328,6 +613,11 @@ endif()
 # compiler's memory and the object size for symbols nobody reads (PES port).
 if(ANDROID)
     set_property(SOURCE ${RECOMP_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "-g0")
+    # ppu_dso_local.h has the why: the accessors' globals without the GOT.
+    if(RES_PPU_DSO_LOCAL)
+        set_property(SOURCE ${RECOMP_SOURCES} APPEND PROPERTY COMPILE_OPTIONS
+            "-include" "${CMAKE_CURRENT_SOURCE_DIR}/ppu_dso_local.h")
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------

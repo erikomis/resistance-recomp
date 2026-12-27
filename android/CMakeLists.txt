@@ -75,4 +75,76 @@ target_include_directories(SPIRV INTERFACE "$<BUILD_INTERFACE:${_glslang_shim}>"
 # linked into a shared object, so everything is position independent.
 set(PS3RECOMP_RSX_VULKAN ON CACHE BOOL "" FORCE)
 
+# PPU hot paths for this build only (ppu_tls.h, the lifted ppu_recomp.h):
+# PPU_TRAMP_IN_CTX keeps the lifted code's pending branch in the context
+# instead of a __thread variable, which costs a tlsdesc_resolver_dynamic call
+# per access in a dlopen'ed library; PPU_INLINE_STORES inlines the guest
+# store fast path. -DRES_PPU_FASTPATHS=OFF builds without both.
+option(RES_PPU_FASTPATHS "PPU trampoline in the context + inline guest stores" ON)
+if(RES_PPU_FASTPATHS)
+    add_compile_definitions(PPU_TRAMP_IN_CTX=1 PPU_INLINE_STORES=1)
+endif()
+# RES_PPU_MEM_GATE (opt-in): the inline guest loads and stores test one byte of
+# a 64 KiB-page table (ppu_mem_gate_rd / ppu_mem_gate_wr, filled by the runtime
+# from the same flags) instead of re-reading up to seven globals per access:
+# ~6 host instructions per load instead of 22, ~11 per store instead of 30
+# (ppu_recomp.h, runtime/ppu/ppu_loader.cpp ppu_mem_gate_refresh). Needs
+# RES_PPU_FASTPATHS. PPU_MEM_GATE=0 in the environment sends every access out
+# of line (diagnostic only, slower than a build without the option).
+option(RES_PPU_MEM_GATE "Lifted PPU loads/stores gated by one page-table byte" OFF)
+if(RES_PPU_MEM_GATE)
+    add_compile_definitions(PPU_MEM_GATE=1)
+endif()
+# The lifted PPU code itself (port/CMakeLists.txt):
+# RES_PPU_REG_LOCALS keeps guest registers in C locals between calls
+# (tools/ppu_reg_locals.py, from the inFAMOUS 2 port); RES_PPU_DSO_LOCAL
+# addresses the runtime globals the inline accessors read without the GOT
+# (port/ppu_dso_local.h) and links with -Bsymbolic.
+option(RES_PPU_REG_LOCALS "Lifted PPU registers as C locals" OFF)
+option(RES_PPU_DSO_LOCAL "Lifted PPU code reads runtime globals PC-relative" OFF)
+# RES_PPU_MUSTTAIL: guest tail calls as [[clang::musttail]] instead of the
+# trampoline slot + drain (tools/ppu_musttail.py).
+option(RES_PPU_MUSTTAIL "Lifted PPU tail calls as musttail" OFF)
+# RES_SPU_COUNTDOWN: lifted SPU countdown delay loops run natively and wait in
+# WFE for the reserved line instead of spinning (tools/spu_countdown.py).
+option(RES_SPU_COUNTDOWN "Lifted SPU delay loops wait instead of spinning" ON)
+# RES_SPU_FP_NATIVE_ALWAYS: lifted SPU float ops without the run-time
+# SPU_FP_NATIVE test; RES_SPU_PROMOTE_REGS: SPU registers as C locals
+# (tools/spu_promote_regs.py).
+option(RES_SPU_FP_NATIVE_ALWAYS "Lifted SPU float ops always native" ON)
+option(RES_SPU_PROMOTE_REGS "Lifted SPU registers as C locals" ON)
+# RES_SPU_PROMOTE_SELECT: promote only loops without calls and register-dense functions.
+option(RES_SPU_PROMOTE_SELECT "SPU register promotion only where it pays" ON)
+# Images left as lifted: the raw SPU programs (channel/MMIO-bound, the 12/24 hang study)
+# and the captured image.
+set(RES_SPU_PROMOTE_EXCLUDE "rawspu|captured" CACHE STRING "Regex of SPU images kept without register promotion")
+# RES_SPU_FP_HOIST (with RES_SPU_FP_RELAXED): one FPCR mode check per function entry, label
+# and call instead of one per float op (tools/spu_fp_hoist.py; 97b8 0x12940 loop 470 -> 304).
+option(RES_SPU_FP_HOIST "Relaxed SPU float ops without the per-op FPCR check" ON)
+# RES_SPU_FP_RELAXED: lifted SPU float add/mul/fma as bare NEON ops (RZ + flush-to-zero),
+# without the SPU extended range: 50-70% less code in float-heavy jobs.
+option(RES_SPU_FP_RELAXED "Lifted SPU float ops relaxed (approximate xfloat)" ON)
+# Kept exact: images that put SPU extended-range constants (exponent 255) into float
+# math, which NEON reads as NaN: 3be5 (0x7FFFFFFE) and dff22 (0x7FFFF2CA in an fa
+# feeding an fcgt, so the relaxed path takes the other branch).
+set(RES_SPU_FP_RELAXED_EXCLUDE "3be5f75fbc4c|dff22d916d59" CACHE STRING "Regex of SPU images kept on the exact float path")
+# RES_SPU_FP_RELAXED_GUARD: images that take the relaxed path with lane checks instead
+# (operand exponent 255 or a result at FLT_MAX redone exactly): bit-identical to the exact
+# path on 2M random-bit lanes, ~6 instructions per op instead of ~20. Wins over the
+# exclusions above. Empty = off. On by default for the two exact images (12/24-26 tablet runs).
+set(RES_SPU_FP_RELAXED_GUARD "3be5f75fbc4c|dff22d916d59" CACHE STRING "Regex of SPU images on the guarded relaxed float path")
+# RES_SPU_NEON_LEAN (opt-in): leaner NEON forms of three SPU helper families in
+# the lifted SPU code, bit-identical to the reference loops
+# (runtime/spu/tests/test_spu_neon_lean.c): shufb in host byte order (7 vector
+# instructions instead of 13; ~14% of the operations of the hot job functions),
+# fceq/fcgt/fcmeq/fcmgt as int32 keys (16 instead of ~46), cbd/chd/cdd and
+# cbx/chx/cwx/cdx as a vector select instead of byte stores that the following
+# shufb cannot forward from the store buffer.
+option(RES_SPU_NEON_LEAN "Lifted SPU code with the lean NEON shufb / float compares / controls" OFF)
+# RES_PPU_FLAG_WAIT: the main thread's job-flag wait and its wait for SPU job
+# progress (func_00088BAC) sleep on the watched line with WFE instead of
+# spinning (port/flagwait.cpp, tools/ppu_entry_hooks.py; RES_FLAG_WAIT=0 /
+# RES_PROGRESS_WAIT=0 turn each off at run time).
+option(RES_PPU_FLAG_WAIT "Main-thread job-flag wait in WFE" ON)
+
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../port" port)

@@ -57,6 +57,7 @@ extern uint64_t host_monotonic_ns(void);
 #ifdef __ANDROID__
 extern void ps3_android_adpf_register_thread(int32_t tid);
 extern void ps3_android_adpf_frame(int64_t target_ns, int64_t actual_ns);
+extern int64_t ps3_android_adpf_busiest_cpu_ns(void);
 #endif
 /* Timestamp (ns) of the last ADPF report from res_campaign_frame so
  * present_guest_frame only sends fallback reports during menus/cutscenes. */
@@ -178,7 +179,14 @@ extern "C" void res_campaign_frame(void)
     static uint64_t s_last_wake_ns = 0;
     if (!s_init) {
         s_init = 1;
-        prctl(PR_SET_TIMERSLACK, 1000UL, 0, 0, 0);
+        /* RES_TIMERSLACK_NS (default 1000): this thread's timer slack, for
+         * the pacer's sleeps. inFAMOUS 1 runs 50000 (50 us): wakeups batch
+         * with others, fewer early wakes for the cores (a heat A/B). */
+        {
+            const char* ts = getenv("RES_TIMERSLACK_NS");
+            const long v = ts && *ts ? atol(ts) : 1000L;
+            prctl(PR_SET_TIMERSLACK, (unsigned long)(v >= 1 && v <= 1000000 ? v : 1000L), 0, 0, 0);
+        }
 #ifdef __ANDROID__
         ps3_android_adpf_register_thread((int32_t)syscall(SYS_gettid));
 #endif
@@ -197,9 +205,39 @@ extern "C" void res_campaign_frame(void)
         const uint64_t work_ns = now - s_last_wake_ns;
         if (work_ns < 250000000ULL) {
             /* Ask ADPF for ~85% of the frame budget so Android 16 keeps CPU
-             * clocks high enough to never miss the 30 FPS deadline. */
-            const int64_t target = s_period_ns ? (int64_t)(s_period_ns * 85 / 100) : 16666667LL;
-            ps3_android_adpf_frame(target, (int64_t)work_ns);
+             * clocks high enough to never miss the 30 FPS deadline.
+             * RES_ADPF_TARGET_PCT (50..150, default 85): the work is wall time
+             * including waits, so below 30 fps every frame reads as late and
+             * the session keeps raising clocks; 100 asks only for the frame
+             * itself (a heat A/B, no graphics change). */
+            static int s_pct = -1;
+            if (s_pct < 0) {
+                const char* p = getenv("RES_ADPF_TARGET_PCT");
+                const int v = p && *p ? atoi(p) : 85;
+                s_pct = v >= 50 && v <= 150 ? v : 85;
+            }
+            const int64_t target = s_period_ns ? (int64_t)(s_period_ns * (uint64_t)s_pct / 100) : 16666667LL;
+            /* RES_ADPF_ACTUAL=cpu: report the busiest session thread's CPU
+             * time since the last frame instead (inFAMOUS 1: steadier fps,
+             * the prime core settling lower). =hybrid (Demon's Souls): the
+             * wall time when the frame ran >5% past its period, since one
+             * thread's CPU time undershoots a frame made of a chain of
+             * threads; otherwise that CPU time x1.25. Default: wall time. */
+            static int s_cpu = -1;
+            if (s_cpu < 0) {
+                const char* m = getenv("RES_ADPF_ACTUAL");
+                s_cpu = !m ? 0 : strcmp(m, "cpu") == 0 ? 1 : strcmp(m, "hybrid") == 0 ? 2 : 0;
+                if (s_cpu == 1) fprintf(stderr, "[adpf] actual = CPU time of the busiest session thread\n");
+                if (s_cpu == 2) fprintf(stderr, "[adpf] actual = wall time if >5%% late, else busiest thread CPU x1.25\n");
+            }
+            int64_t actual = (int64_t)work_ns;
+            if (s_cpu) {
+                const int64_t c = ps3_android_adpf_busiest_cpu_ns();   /* called every frame: it keeps the deltas */
+                const uint64_t period = s_period_ns ? s_period_ns : 33333333ULL;
+                if (s_cpu == 1) { if (c > 0) actual = c; }
+                else if (c > 0 && work_ns * 100 <= period * 105) actual = c + c / 4;
+            }
+            ps3_android_adpf_frame(target, actual);
             __atomic_store_n(&g_res_campaign_adpf_ns, now, __ATOMIC_RELEASE);
         }
     }

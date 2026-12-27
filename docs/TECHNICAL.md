@@ -1066,6 +1066,43 @@ the Mac build is unchanged except for the thread-join fix below.
   The triggers rest at -32768: SDL scales a virtual trigger from the full
   axis range, so a resting 0 read as half pulled and L2/R2 stayed held.
 
+### Performance work (December 2026)
+
+Measured on the tablet (Adreno 825, 8 cores) at the same CPU clock, with no
+graphics setting lowered. Everything is in the patch and `port/`; what is not
+listed as a default stays opt-in.
+
+- **Build options** (`android/CMakeLists.txt`, on unless noted): lifted SPU
+  delay loops wait instead of spinning (`RES_SPU_COUNTDOWN`); SPU registers
+  kept as C locals where it pays (`RES_SPU_PROMOTE_REGS`/`_SELECT`, not for
+  the raw-SPU and captured images); relaxed native SPU float ops without the
+  per-op FPCR check (`RES_SPU_FP_RELAXED`, `RES_SPU_FP_HOIST`), with the two
+  images that need it on the exact or guarded path; the main thread's
+  job-flag waits in `WFE` (`RES_PPU_FLAG_WAIT`, `port/flagwait.cpp`). Off by
+  default, on in the measured builds: `RES_PPU_MEM_GATE` (lifted loads and
+  stores checked by one page-table byte) and `RES_SPU_NEON_LEAN`.
+- **Android defaults** (`port/res_android.cpp`, `env.txt` overrides them):
+  `RES_JOB_WAIT=1`, `VK_INDEX_CACHE=1`, `VK_DS_SPLIT=1`, `VK_SUB_BATCH_MAX=0`,
+  `RES_RAWSPU_REFETCH=1`, `RES_RAWSPU_WB_GUARD=1`,
+  `PS3RECOMP_VK_SWAPCHAIN_MAX_H=1200`, and anti-aliasing through
+  `VK_EXT_multisampled_render_to_single_sampled` (`PS3RECOMP_VK_AA_MSRTSS=1`)
+  in place of the 2x supersampled targets (`PS3RECOMP_NO_2X_AA=1`).
+- **`port/spinwait.cpp`**: the per-wait state lives in a table keyed by the
+  guest thread's context instead of `thread_local` (each access was a TLS
+  resolver call in the shared library, 5.8% of the main thread); the job
+  waits go to `WFE` (`RES_JOB_WAIT_US=N` limits that to the first N us);
+  1 us timer slack for the sleeps (`PS3_TB_SLACK_NS`).
+- **`port/patches.cpp`**: `RES_ADPF_TARGET_PCT` and `RES_ADPF_ACTUAL=cpu|hybrid`
+  (report the busiest thread's CPU time to ADPF), `RES_TIMERSLACK_NS` for the
+  pacer. **`port/main.cpp`**: `RES_RSX_CPUS`, `RES_RSX_UCLAMP` and
+  `RES_SPU_CPUS` (core sets such as `noslow` or `2-6`) place the RSX and SPU
+  threads; with `PS3_GCM_DOORBELL=1` the frame clock sleeps until the guest
+  hands the RSX work or the next vblank.
+- **Toolkit opt-ins under test** (all off by default): `SPURS_SLOT_WAKE`
+  (wake one SPURS worker instead of all), `SPURS_POKE`, `SPURS_PM_SPIN_US`,
+  `PS3_USLEEP_WFE_US`. The RSX report/label writes now signal waiters with
+  `SEV` (always on).
+
 ### The app (`android/`)
 
 - **`app/AndroidManifest.xml`**: package `io.github.resistancerecomp`, Vulkan

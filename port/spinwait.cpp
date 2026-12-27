@@ -30,10 +30,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#ifdef __ANDROID__
+#include <sys/prctl.h>
+#endif
 
 struct ppu_context;
 
 extern "C" uint64_t host_monotonic_ns(void);
+extern "C" int res_job_wait(ppu_context* ctx);   /* flagwait.cpp: WFE on the WWS job flags */
 
 namespace {
 
@@ -53,8 +57,10 @@ static inline uint64_t spin_now_ns() { return host_monotonic_ns(); }
 
 int      g_sleep_us = -1;
 uint64_t g_after;
+uint64_t g_jw_max;   /* RES_JOB_WAIT_US: WFE only in the first N us of a wait (0: always) */
 uint64_t g_gap;
 int      g_stats;
+long     g_slack_ns = 1000;   /* PS3_TB_SLACK_NS, shared with sys_timer.c's poll sleep; 0 = leave as is */
 
 struct Stats {
     std::atomic<uint64_t> waits{0}, calls{0}, spin_ns{0}, sleep_ns{0}, slept{0};
@@ -73,8 +79,10 @@ void init()
     const char* e = getenv("RES_SPIN_SLEEP_US"); g_sleep_us = e ? atoi(e) : 20;
     if (g_sleep_us < 0) g_sleep_us = 0;
     e = getenv("RES_SPIN_AFTER_US"); g_after = (e ? (uint64_t)atoll(e) : 200u) * 1000u;
+    e = getenv("RES_JOB_WAIT_US"); g_jw_max = (e ? (uint64_t)atoll(e) : 0u) * 1000u;
     e = getenv("RES_SPIN_GAP_NS"); g_gap = e ? (uint64_t)atoll(e) : 2000u;
     e = getenv("RES_SPIN_STATS"); g_stats = e && *e && *e != '0';
+    e = getenv("PS3_TB_SLACK_NS"); if (e) g_slack_ns = atol(e);
     if (g_stats)
         fprintf(stderr, "[spin] pause after %llu us of waiting, %d us asleep per call, gap %llu ns\n",
                 (unsigned long long)(g_after / 1000u), g_sleep_us, (unsigned long long)g_gap);
@@ -105,13 +113,53 @@ void maybe_print(uint64_t now)
             (unsigned long long)g_st.hist[4].exchange(0), (unsigned long long)g_st.hist[5].exchange(0));
 }
 
+/* Per-wait state, one per guest thread. Not thread_local: in the Android
+ * shared library every thread_local access is a tlsdesc_resolver_dynamic
+ * call, and this runs ~12,000 times a second on the main thread (5.8% of it
+ * in the 12/22 tablet profile was that resolver, called from here). The
+ * caller's ppu_context is per guest thread and stable, so it is the key: a
+ * thread claims a slot near its hash with a CAS and only it touches the
+ * slot afterwards; with no free slot within 16 probes it falls back to the
+ * thread_local, same behaviour at the old cost. */
+struct SpinState { uint64_t start, last; unsigned streak; int slack_set; };
+struct alignas(64) SpinSlot { std::atomic<uintptr_t> key{0}; SpinState st{}; };
+SpinSlot g_spin_slots[64];
+
+__attribute__((noinline)) SpinState* spin_state_tls()
+{
+    static thread_local SpinState t_st;
+    return &t_st;
+}
+
+inline SpinState* spin_state(const void* ctx)
+{
+    const uintptr_t k = (uintptr_t)ctx;
+    const unsigned h = (unsigned)(((uint64_t)k * 0x9E3779B97F4A7C15ull) >> 58);
+    SpinSlot* s = &g_spin_slots[h];
+    if (__builtin_expect(s->key.load(std::memory_order_relaxed) == k && k, 1)) return &s->st;
+    if (k) {
+        for (unsigned i = 0; i < 16; i++) {
+            SpinSlot* p = &g_spin_slots[(h + i) & 63u];
+            uintptr_t cur = p->key.load(std::memory_order_relaxed);
+            if (cur == k) return &p->st;
+            if (cur == 0 && p->key.compare_exchange_strong(cur, k, std::memory_order_relaxed)) {
+                p->st = SpinState{};
+                return &p->st;
+            }
+        }
+    }
+    return spin_state_tls();
+}
+
 }  // namespace
 
-extern "C" void res_spin_pause(ppu_context*)
+extern "C" void res_spin_pause(ppu_context* ctx)
 {
     if (g_sleep_us < 0) init();
-    static thread_local uint64_t t_start, t_last;
-    static thread_local unsigned t_streak;
+    SpinState* const ss = spin_state(ctx);
+    uint64_t& t_start = ss->start;
+    uint64_t& t_last = ss->last;
+    unsigned& t_streak = ss->streak;
 
     uint64_t now = spin_now_ns();
     if (t_last && now - t_last < g_gap) {
@@ -121,7 +169,21 @@ extern "C" void res_spin_pause(ppu_context*)
         t_start = now; t_streak = 1;
     }
     if (g_stats) { g_st.calls++; maybe_print(now); }
+    /* The WWS job-manager waits: the core idles in WFE until an SPU writes
+     * the flag's line (or the ~100 us event stream ends it); no sleep on top.
+     * WFE keeps the core, unlike nanosleep: with RES_JOB_WAIT_US=N a wait that
+     * has lasted N us goes back to the sleep below, so a long wait hands its
+     * core to the SPU threads it waits for while short ones still wake at once. */
+    if ((g_jw_max == 0 || now - t_start < g_jw_max) && res_job_wait(ctx)) { t_last = spin_now_ns(); return; }
     if (g_sleep_us > 0 && now - t_start >= g_after) {
+#ifdef __ANDROID__
+        /* 50 us of default timer slack turned each 20 us sleep into ~70 us.
+         * PS3_TB_SLACK_NS (default 1000) sets it, 0 leaves the thread's own. */
+        if (!ss->slack_set) {
+            ss->slack_set = 1;
+            if (g_slack_ns > 0) prctl(PR_SET_TIMERSLACK, (unsigned long)g_slack_ns, 0, 0, 0);
+        }
+#endif
         struct timespec ts = { 0, (long)g_sleep_us * 1000L };
         nanosleep(&ts, nullptr);
         const uint64_t after = spin_now_ns();

@@ -111,6 +111,12 @@ void     cellGcmTickVBlank(void);
 void     cellGcmTickFlip(void);
 int      cellGcm_take_flip_pending(void);
 void     cellGcm_rsx_process_fifo(void);      /* drain get -> put */
+/* The toolkit's doorbell (libs/video/gcm_doorbell.h, PS3_GCM_DOORBELL=1, from
+ * the inFAMOUS 2 port): the frame-clock loop's wait between passes. Weak, so
+ * the loop sleeps as before when it is absent. */
+#ifndef _WIN32
+__attribute__((weak)) void cellGcm_frameclock_wait(unsigned poll_us, unsigned until_tick_us);
+#endif
 unsigned cellGcm_flip_request_count(void);
 #ifdef __APPLE__
 void* objc_autoreleasePoolPush(void);
@@ -514,6 +520,110 @@ static void hang_install(void) {}
 extern "C" void ps3_host_quit(const char* why) { (void)why; fflush(stdout); fflush(stderr); _exit(0); }
 #endif
 
+#ifdef __ANDROID__
+/* Where the RSX thread runs (Android). It is the bottleneck in Resistance
+ * gameplay on the 8s Gen 4 (1 X4 at capacity 1024, 5 A720 at 852/792, 2 A520),
+ * yet the scheduler kept it on an A720 two thirds of the time.
+ *   RES_RSX_CPUS=7,6   affinity: only these CPUs
+ *   RES_RSX_UCLAMP=n   sched_setattr util-clamp minimum (0..1024): the
+ *                      scheduler places it on a CPU of at least that capacity
+ * Both unset by default. */
+#include <sched.h>
+#include <errno.h>
+#include <mutex>
+/* <set> for RES_RSX_CPUS / RES_SPU_CPUS: a list of cores and ranges
+ * ("2-6", "0,1,7") or, from cpuinfo_max_freq, prime (the fastest cores),
+ * fast (all but the slowest), noslow (neither prime nor slowest), slow, all.
+ * False and `out` untouched when unset, not understood or empty here. */
+static bool res_android_parse_cpus(const char* knob, cpu_set_t* out)
+{
+    const char* e = getenv(knob);
+    if (!e || !*e) return false;
+    long freq[64];
+    int n = 0;
+    long lo = 0, hi = 0;
+    for (; n < 64; n++) {
+        char path[96];
+        snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", n);
+        FILE* f = fopen(path, "r");
+        if (!f) break;
+        if (fscanf(f, "%ld", &freq[n]) != 1) freq[n] = 0;
+        fclose(f);
+        if (!lo || freq[n] < lo) lo = freq[n];
+        if (freq[n] > hi) hi = freq[n];
+    }
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    const bool all = !strcmp(e, "all"), prime = !strcmp(e, "prime"), fast = !strcmp(e, "fast"),
+               noslow = !strcmp(e, "noslow"), slow = !strcmp(e, "slow");
+    if (all || prime || fast || noslow || slow) {
+        for (int i = 0; i < n; i++) {
+            const bool is_prime = freq[i] == hi, is_slow = freq[i] == lo && lo != hi;
+            if (all || (prime && is_prime) || (fast && !is_slow) || (noslow && !is_prime && !is_slow) ||
+                (slow && is_slow))
+                CPU_SET(i, &set);
+        }
+    } else {
+        for (const char* q = e; *q;) {
+            char* end;
+            const long a = strtol(q, &end, 10);
+            if (end == q) { CPU_ZERO(&set); break; }
+            long b = a;
+            if (*end == '-') { const char* r = end + 1; b = strtol(r, &end, 10); if (end == r) { CPU_ZERO(&set); break; } }
+            for (long c = a; c <= b; c++) if (c >= 0 && c < CPU_SETSIZE) CPU_SET((int)c, &set);
+            if (*end == ',') end++;
+            else if (*end) { CPU_ZERO(&set); break; }
+            q = end;
+        }
+    }
+    if (CPU_COUNT(&set) == 0) {
+        fprintf(stderr, "[android] %s=%s not understood, ignored\n", knob, e);
+        return false;
+    }
+    *out = set;
+    return true;
+}
+
+static void res_android_rsx_thread_placement(void)
+{
+    cpu_set_t set;
+    if (res_android_parse_cpus("RES_RSX_CPUS", &set)) {
+        const int rc = sched_setaffinity(0, sizeof set, &set);
+        fprintf(stderr, "[rsx] thread affinity %s (%d cores): %s\n", getenv("RES_RSX_CPUS"), CPU_COUNT(&set),
+                rc == 0 ? "set" : strerror(errno));
+    }
+    const char* u = getenv("RES_RSX_UCLAMP");
+    if (u && *u) {
+        struct { uint32_t size; uint32_t policy; uint64_t flags; int32_t nice; uint32_t prio;
+                 uint64_t runtime, deadline, period; uint32_t umin, umax; } a;
+        memset(&a, 0, sizeof a);
+        a.size = sizeof a;
+        a.flags = 0x08 | 0x10 /* KEEP_POLICY | KEEP_PARAMS */ | 0x20 /* UTIL_CLAMP_MIN */;
+        a.umin = (uint32_t)atoi(u);
+        const long rc = syscall(SYS_sched_setattr, 0, &a, 0);
+        fprintf(stderr, "[rsx] thread uclamp.min %u: %s\n", a.umin, rc == 0 ? "set" : strerror(errno));
+    }
+}
+
+/* Called at the start of each SPU host thread (runtime, weak elsewhere).
+ * RES_SPU_CPUS=<set> (unset: the scheduler decides): inFAMOUS 1 measured
+ * +18% moving with its SPU threads off the slow cores and the prime core
+ * ("noslow") and its frame thread off the slow ones. */
+extern "C" void ps3_android_spu_thread_started(uint32_t index)
+{
+    static std::once_flag once;
+    static cpu_set_t set;
+    static bool have;
+    std::call_once(once, [] { have = res_android_parse_cpus("RES_SPU_CPUS", &set); });
+    if (!have) return;
+    const int rc = sched_setaffinity(0, sizeof set, &set);
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 12)
+        fprintf(stderr, "[spu] thread %u affinity %s (%d cores): %s\n", index, getenv("RES_SPU_CPUS"),
+                CPU_COUNT(&set), rc == 0 ? "set" : strerror(errno));
+}
+#endif
+
 static DWORD WINAPI frame_clock(LPVOID)
 {
 #ifdef __linux__
@@ -521,6 +631,7 @@ static DWORD WINAPI frame_clock(LPVOID)
 #endif
 #ifdef __ANDROID__
     ps3_android_adpf_register_thread((int32_t)syscall(SYS_gettid));
+    res_android_rsx_thread_placement();
 #endif
     fprintf(stderr, "[rsx] frame clock thread started\n");
     fflush(stderr);
@@ -569,7 +680,14 @@ static DWORD WINAPI frame_clock(LPVOID)
 #ifdef _WIN32
         Sleep((DWORD)((clock_us + 999) / 1000));
 #else
-        usleep((useconds_t)clock_us);
+        /* PS3_GCM_DOORBELL=1: sleep until the guest gives the RSX something
+         * to do or the next vblank tick, whichever is first (off, or no
+         * doorbell in the toolkit: the plain usleep). */
+        if (&cellGcm_frameclock_wait) {
+            const long long left_us = (long long)(next_tick - GetTickCount64() * 1000);
+            cellGcm_frameclock_wait((unsigned)clock_us, left_us > 0 ? (unsigned)left_us : 0u);
+        } else
+            usleep((useconds_t)clock_us);
 #endif
         ULONGLONG now = GetTickCount64();
         const ULONGLONG now_us = now * 1000;
