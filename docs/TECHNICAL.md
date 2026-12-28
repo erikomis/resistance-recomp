@@ -1114,6 +1114,15 @@ listed as a default stays opt-in.
   Vulkan: last-descriptor-set, framebuffer and sampler shortcuts and a
   zero-copy path for ranged vertex constants; audio thread with 50 us timer
   slack (`RES_AUDIO_TIMERSLACK_NS`) and off ADPF unless `AUDIO_ADPF=1`.
+- **Third round (toolkit)**: one cached check skips all the diagnostic hooks
+  in the SPU DMA path when none is set; `sys_mutex_lock` takes an
+  uncontended mutex with a single `trylock`; NEON forms of more VMX ops
+  (word shifts, saturating byte add/sub, float-to-int converts, word
+  compares; fuzzed against the scalar forms, saturation flag included); the
+  audio mixer skips the downmix and clear of silent blocks; the GCM FIFO
+  walks state-only words without the full method dispatch; the SPURS
+  directory wakes its waiter only when an instance retires; SPU thread timer
+  slack can be set with `RES_TIMERSLACK_NS` (default unchanged, 1 us).
 - **Toolkit opt-ins measured without a gain** (off by default): `SPURS_POKE`,
   `SPURS_PM_SPIN_US`, `PS3_USLEEP_WFE_US`, and a shorter `SPURS_POLL_US`
   (100 us lost 0.7-1.5 fps; 250 us the same as the default 1000). The RSX report/label writes now signal waiters with

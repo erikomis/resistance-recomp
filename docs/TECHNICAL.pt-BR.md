@@ -1165,6 +1165,17 @@ não aparece como padrão continua opcional.
   direta das constantes de vértice por faixa; thread de áudio com folga de
   timer de 50 us (`RES_AUDIO_TIMERSLACK_NS`) e fora do ADPF salvo
   `AUDIO_ADPF=1`.
+- **Terceira rodada (toolkit)**: uma checagem em cache pula todos os ganchos
+  de diagnóstico do caminho de DMA do SPU quando nenhum está ligado;
+  `sys_mutex_lock` pega um mutex sem disputa com um único `trylock`; formas
+  NEON de mais operações do VMX (shifts de palavra, soma/subtração saturada
+  de bytes, conversões de float para inteiro, comparações de palavra;
+  testadas com entradas aleatórias contra as formas escalares, incluindo o
+  flag de saturação); o mixer de áudio pula o downmix e a limpeza de blocos
+  em silêncio; o FIFO do GCM percorre palavras só de estado sem o despacho
+  completo de método; o diretório do SPURS só acorda quem espera quando uma
+  instância é retirada; a folga de timer das threads de SPU pode ser
+  ajustada com `RES_TIMERSLACK_NS` (padrão igual, 1 us).
 - **Opcionais do toolkit medidos sem ganho** (desligados por padrão):
   `SPURS_POKE`, `SPURS_PM_SPIN_US`, `PS3_USLEEP_WFE_US` e um `SPURS_POLL_US`
   menor (100 us perdeu 0,7 a 1,5 fps; 250 us igual ao padrão de 1000). As escritas de
