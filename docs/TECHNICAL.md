@@ -1079,8 +1079,11 @@ listed as a default stays opt-in.
   per-op FPCR check (`RES_SPU_FP_RELAXED`, `RES_SPU_FP_HOIST`), with the two
   images that need it on the exact or guarded path; the main thread's
   job-flag waits in `WFE` (`RES_PPU_FLAG_WAIT`, `port/flagwait.cpp`). Off by
-  default, on in the measured builds: `RES_PPU_MEM_GATE` (lifted loads and
-  stores checked by one page-table byte) and `RES_SPU_NEON_LEAN`.
+  default: `RES_PPU_MEM_GATE` (lifted loads and stores checked by one
+  page-table byte). `RES_SPU_NEON_LEAN` is on. Opt-in target flags:
+  `RES_CPU_ARCH=-march=armv8.2-a` (inline LSE atomics, CRC32C texture
+  hashes, hardware half floats; ARMv8.2 devices only) and
+  `RES_NO_STACK_PROTECTOR=ON`.
 - **Android defaults** (`port/res_android.cpp`, `env.txt` overrides them):
   `RES_JOB_WAIT=1`, `VK_INDEX_CACHE=1`, `VK_DS_SPLIT=1`, `VK_SUB_BATCH_MAX=0`,
   `RES_RAWSPU_REFETCH=1`, `RES_RAWSPU_WB_GUARD=1`,
@@ -1098,6 +1101,17 @@ listed as a default stays opt-in.
   `RES_SPU_CPUS` (core sets such as `noslow` or `2-6`) place the RSX and SPU
   threads; with `PS3_GCM_DOORBELL=1` the frame clock sleeps until the guest
   hands the RSX work or the next vblank.
+- **Second round (toolkit)**: the MT19937 seed loop of one SPU job (17% of
+  that job) runs natively under `RES_SPU_COUNTDOWN`, with the last turn left
+  to the lifted body so the registers end exact; NEON forms of the SPU
+  quadword shifts and rotates and of the VMX estimate, round and convert
+  ops (each checked against the scalar form on millions of inputs); NEON
+  vertex fetch and texture row conversion; the SPU lock-line spinlock waits
+  in `WFE`; the DMA reservation check scans the bitmap a word at a time;
+  `_setjmp` for the SPU job/interrupt jumps (no `sigprocmask` per run);
+  Vulkan: last-descriptor-set, framebuffer and sampler shortcuts and a
+  zero-copy path for ranged vertex constants; audio thread with 50 us timer
+  slack (`RES_AUDIO_TIMERSLACK_NS`) and off ADPF unless `AUDIO_ADPF=1`.
 - **Toolkit opt-ins under test** (all off by default): `SPURS_SLOT_WAKE`
   (wake one SPURS worker instead of all), `SPURS_POKE`, `SPURS_PM_SPIN_US`,
   `PS3_USLEEP_WFE_US`. The RSX report/label writes now signal waiters with

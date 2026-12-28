@@ -1126,9 +1126,12 @@ não aparece como padrão continua opcional.
   checagem de FPCR por operação (`RES_SPU_FP_RELAXED`, `RES_SPU_FP_HOIST`),
   com as duas imagens que precisam no caminho exato ou protegido; as esperas
   de flag de job da thread principal em `WFE` (`RES_PPU_FLAG_WAIT`,
-  `port/flagwait.cpp`). Desligadas por padrão, ligadas nos builds medidos:
-  `RES_PPU_MEM_GATE` (loads e stores traduzidos checados por um byte da
-  tabela de páginas) e `RES_SPU_NEON_LEAN`.
+  `port/flagwait.cpp`). Desligada por padrão: `RES_PPU_MEM_GATE` (loads e
+  stores traduzidos checados por um byte da tabela de páginas).
+  `RES_SPU_NEON_LEAN` está ligada. Flags de alvo opcionais:
+  `RES_CPU_ARCH=-march=armv8.2-a` (atômicos LSE inline, hashes de textura
+  CRC32C, half float em hardware; só aparelhos ARMv8.2 ou mais novos) e
+  `RES_NO_STACK_PROTECTOR=ON`.
 - **Padrões no Android** (`port/res_android.cpp`, o `env.txt` sobrepõe):
   `RES_JOB_WAIT=1`, `VK_INDEX_CACHE=1`, `VK_DS_SPLIT=1`, `VK_SUB_BATCH_MAX=0`,
   `RES_RAWSPU_REFETCH=1`, `RES_RAWSPU_WB_GUARD=1`,
@@ -1147,6 +1150,19 @@ não aparece como padrão continua opcional.
   `RES_SPU_CPUS` (conjuntos de núcleos como `noslow` ou `2-6`) posicionam as
   threads do RSX e dos SPUs; com `PS3_GCM_DOORBELL=1` o relógio de quadros
   dorme até o guest dar trabalho ao RSX ou até o próximo vblank.
+- **Segunda rodada (toolkit)**: o laço de semente MT19937 de um job do SPU
+  (17% desse job) roda nativo com `RES_SPU_COUNTDOWN`, deixando a última
+  volta para o corpo traduzido, para os registradores terminarem exatos;
+  formas NEON dos shifts e rotações de quadword do SPU e das operações de
+  estimativa, arredondamento e conversão do VMX (cada uma conferida contra a
+  forma escalar em milhões de entradas); leitura de vértices e conversão de
+  linhas de textura em NEON; o spinlock de lock-line do SPU espera em `WFE`;
+  a checagem de reserva do DMA varre o bitmap uma palavra por vez; `_setjmp`
+  nos saltos de job/interrupção do SPU (sem `sigprocmask` por execução);
+  Vulkan: atalhos de último descriptor set, framebuffer e sampler, e cópia
+  direta das constantes de vértice por faixa; thread de áudio com folga de
+  timer de 50 us (`RES_AUDIO_TIMERSLACK_NS`) e fora do ADPF salvo
+  `AUDIO_ADPF=1`.
 - **Opcionais do toolkit em teste** (todos desligados por padrão):
   `SPURS_SLOT_WAKE` (acorda um worker do SPURS em vez de todos),
   `SPURS_POKE`, `SPURS_PM_SPIN_US`, `PS3_USLEEP_WFE_US`. As escritas de

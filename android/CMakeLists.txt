@@ -140,11 +140,38 @@ set(RES_SPU_FP_RELAXED_GUARD "3be5f75fbc4c|dff22d916d59" CACHE STRING "Regex of 
 # fceq/fcgt/fcmeq/fcmgt as int32 keys (16 instead of ~46), cbd/chd/cdd and
 # cbx/chx/cwx/cdx as a vector select instead of byte stores that the following
 # shufb cannot forward from the store buffer.
-option(RES_SPU_NEON_LEAN "Lifted SPU code with the lean NEON shufb / float compares / controls" OFF)
+option(RES_SPU_NEON_LEAN "Lifted SPU code with the lean NEON shufb / float compares / controls" ON)
 # RES_PPU_FLAG_WAIT: the main thread's job-flag wait and its wait for SPU job
 # progress (func_00088BAC) sleep on the watched line with WFE instead of
 # spinning (port/flagwait.cpp, tools/ppu_entry_hooks.py; RES_FLAG_WAIT=0 /
-# RES_PROGRESS_WAIT=0 turn each off at run time).
-option(RES_PPU_FLAG_WAIT "Main-thread job-flag wait in WFE" ON)
+# RES_PROGRESS_WAIT=0 turn each off at run time). Only game.self v1.7 has
+# those addresses (not EBOOT).
+if(DEFINED RES_ANDROID_LIB AND NOT RES_ANDROID_LIB STREQUAL "game")
+    set(_res_flag_wait_default OFF)
+else()
+    set(_res_flag_wait_default ON)
+endif()
+option(RES_PPU_FLAG_WAIT "Main-thread job-flag wait in WFE" ${_res_flag_wait_default})
+
+# Target flags (opt-in; K2XPC's build sets a baseline ISA and no stack
+# protector for its lifted code). The NDK's default target is plain armv8-a,
+# so every atomic is a call to an outline helper (__aarch64_swp4_acq and
+# friends: 0.5% of all CPU in a level 52 profile, the SPU lock-line spinlock
+# among them), the CRC32C texture hashes and hardware half floats are not
+# used, and every TU carries -fstack-protector-strong.
+#   RES_CPU_ARCH="-march=armv8.2-a"  inline LSE atomics, CRC32C, FP16
+#                                    (the device must be ARMv8.2 or later)
+#   RES_NO_STACK_PROTECTOR=ON        no stack canaries
+set(RES_CPU_ARCH "" CACHE STRING "Extra target flags for every TU, e.g. -march=armv8.2-a")
+option(RES_NO_STACK_PROTECTOR "Build without -fstack-protector-strong" OFF)
+if(RES_CPU_ARCH)
+    separate_arguments(_res_cpu_arch UNIX_COMMAND "${RES_CPU_ARCH}")
+    add_compile_options(${_res_cpu_arch})
+    message(STATUS "CPU target flags: ${RES_CPU_ARCH}")
+endif()
+if(RES_NO_STACK_PROTECTOR)
+    add_compile_options(-fno-stack-protector)
+    message(STATUS "Stack protector: off")
+endif()
 
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../port" port)
