@@ -1131,7 +1131,8 @@ não aparece como padrão continua opcional.
   `RES_SPU_NEON_LEAN` está ligada. Flags de alvo opcionais:
   `RES_CPU_ARCH=-march=armv8.2-a` (atômicos LSE inline, hashes de textura
   CRC32C, half float em hardware; só aparelhos ARMv8.2 ou mais novos) e
-  `RES_NO_STACK_PROTECTOR=ON`.
+  `RES_NO_STACK_PROTECTOR=ON`: juntas, +2,3 fps no nível 52 com o mesmo
+  clock (29,3 contra 27,0, três execuções de cada).
 - **Padrões no Android** (`port/res_android.cpp`, o `env.txt` sobrepõe):
   `RES_JOB_WAIT=1`, `VK_INDEX_CACHE=1`, `VK_DS_SPLIT=1`, `VK_SUB_BATCH_MAX=0`,
   `RES_RAWSPU_REFETCH=1`, `RES_RAWSPU_WB_GUARD=1`,

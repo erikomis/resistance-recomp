@@ -162,6 +162,8 @@ option(RES_PPU_FLAG_WAIT "Main-thread job-flag wait in WFE" ${_res_flag_wait_def
 #   RES_CPU_ARCH="-march=armv8.2-a"  inline LSE atomics, CRC32C, FP16
 #                                    (the device must be ARMv8.2 or later)
 #   RES_NO_STACK_PROTECTOR=ON        no stack canaries
+# Both together measured +2.3 fps in level 52 (29.3 vs 27.0 at the same CPU
+# clock, three runs each, worst 5 s 25.3 vs 22.4) on an ARMv9 tablet.
 set(RES_CPU_ARCH "" CACHE STRING "Extra target flags for every TU, e.g. -march=armv8.2-a")
 option(RES_NO_STACK_PROTECTOR "Build without -fstack-protector-strong" OFF)
 if(RES_CPU_ARCH)

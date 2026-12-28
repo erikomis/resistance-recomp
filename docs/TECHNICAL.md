@@ -1083,7 +1083,8 @@ listed as a default stays opt-in.
   page-table byte). `RES_SPU_NEON_LEAN` is on. Opt-in target flags:
   `RES_CPU_ARCH=-march=armv8.2-a` (inline LSE atomics, CRC32C texture
   hashes, hardware half floats; ARMv8.2 devices only) and
-  `RES_NO_STACK_PROTECTOR=ON`.
+  `RES_NO_STACK_PROTECTOR=ON`: together +2.3 fps in level 52 at the same
+  clock (29.3 vs 27.0, three runs each).
 - **Android defaults** (`port/res_android.cpp`, `env.txt` overrides them):
   `RES_JOB_WAIT=1`, `VK_INDEX_CACHE=1`, `VK_DS_SPLIT=1`, `VK_SUB_BATCH_MAX=0`,
   `RES_RAWSPU_REFETCH=1`, `RES_RAWSPU_WB_GUARD=1`,
