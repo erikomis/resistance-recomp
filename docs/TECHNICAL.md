@@ -1087,8 +1087,9 @@ listed as a default stays opt-in.
   clock (29.3 vs 27.0, three runs each).
 - **Android defaults** (`port/res_android.cpp`, `env.txt` overrides them):
   `RES_JOB_WAIT=1`, `VK_INDEX_CACHE=1`, `VK_DS_SPLIT=1`, `VK_SUB_BATCH_MAX=0`,
-  `RES_RAWSPU_REFETCH=1`, `RES_RAWSPU_WB_GUARD=1`,
-  `PS3RECOMP_VK_SWAPCHAIN_MAX_H=1200`, and anti-aliasing through
+  `RES_RAWSPU_REFETCH=1`, `RES_RAWSPU_WB_GUARD=1`, `SPURS_SLOT_WAKE=1` (wake
+  only the SPURS slot given work), `PS3_GCM_DOORBELL=1` (the RSX loop sleeps
+  until the guest gives it work), `PS3RECOMP_VK_SWAPCHAIN_MAX_H=1200`, and anti-aliasing through
   `VK_EXT_multisampled_render_to_single_sampled` (`PS3RECOMP_VK_AA_MSRTSS=1`)
   in place of the 2x supersampled targets (`PS3RECOMP_NO_2X_AA=1`).
 - **`port/spinwait.cpp`**: the per-wait state lives in a table keyed by the
@@ -1113,9 +1114,9 @@ listed as a default stays opt-in.
   Vulkan: last-descriptor-set, framebuffer and sampler shortcuts and a
   zero-copy path for ranged vertex constants; audio thread with 50 us timer
   slack (`RES_AUDIO_TIMERSLACK_NS`) and off ADPF unless `AUDIO_ADPF=1`.
-- **Toolkit opt-ins under test** (all off by default): `SPURS_SLOT_WAKE`
-  (wake one SPURS worker instead of all), `SPURS_POKE`, `SPURS_PM_SPIN_US`,
-  `PS3_USLEEP_WFE_US`. The RSX report/label writes now signal waiters with
+- **Toolkit opt-ins measured without a gain** (off by default): `SPURS_POKE`,
+  `SPURS_PM_SPIN_US`, `PS3_USLEEP_WFE_US`, and a shorter `SPURS_POLL_US`
+  (100 us lost 0.7-1.5 fps; 250 us the same as the default 1000). The RSX report/label writes now signal waiters with
   `SEV` (always on).
 
 ### The app (`android/`)

@@ -597,6 +597,17 @@ void res_android_setup(int* argc, char*** argv)
      * l41 28.0 vs 27.2 at the same clock; level 41 video clean. */
     set_default("VK_INDEX_CACHE", "1");
     set_default("VK_DS_SPLIT", "1");
+    /* SPURS: each idle slot sleeps on its own condition variable and the
+     * kernel wakes only the slot it hands work to, instead of broadcasting to
+     * all of them ~1800 times a second. 12/28 tablet, level 52 at the same
+     * clock: 27.95 vs 27.85 fps, SPU threads 33-34% vs 35-36% CPU, lower
+     * mean big-core clock. */
+    set_default("SPURS_SLOT_WAKE", "1");
+    /* The RSX frame loop sleeps until the guest moves put, asks for a flip or
+     * writes a parked label (or the vblank tick) instead of waking every
+     * 500 us. 12/28: ~910 vs ~1480 loop passes a second, work picked up in
+     * 130-175 us instead of 340, level 52 27.9 vs 27.6 fps at the same clock. */
+    set_default("PS3_GCM_DOORBELL", "1");
     /* No keyboard on a tablet: SDL controllers only. */
     set_default("PAD_NO_KEYBOARD", "1");
     /* Carried over from the PES port's defaults (its audio buffer); this

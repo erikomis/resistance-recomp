@@ -1135,8 +1135,9 @@ não aparece como padrão continua opcional.
   clock (29,3 contra 27,0, três execuções de cada).
 - **Padrões no Android** (`port/res_android.cpp`, o `env.txt` sobrepõe):
   `RES_JOB_WAIT=1`, `VK_INDEX_CACHE=1`, `VK_DS_SPLIT=1`, `VK_SUB_BATCH_MAX=0`,
-  `RES_RAWSPU_REFETCH=1`, `RES_RAWSPU_WB_GUARD=1`,
-  `PS3RECOMP_VK_SWAPCHAIN_MAX_H=1200` e antialiasing por
+  `RES_RAWSPU_REFETCH=1`, `RES_RAWSPU_WB_GUARD=1`, `SPURS_SLOT_WAKE=1`
+  (acorda só o slot do SPURS que recebe trabalho), `PS3_GCM_DOORBELL=1` (o laço
+  do RSX dorme até o guest dar trabalho), `PS3RECOMP_VK_SWAPCHAIN_MAX_H=1200` e antialiasing por
   `VK_EXT_multisampled_render_to_single_sampled` (`PS3RECOMP_VK_AA_MSRTSS=1`)
   no lugar dos alvos supersampled 2x (`PS3RECOMP_NO_2X_AA=1`).
 - **`port/spinwait.cpp`**: o estado de cada espera fica numa tabela indexada
@@ -1164,9 +1165,9 @@ não aparece como padrão continua opcional.
   direta das constantes de vértice por faixa; thread de áudio com folga de
   timer de 50 us (`RES_AUDIO_TIMERSLACK_NS`) e fora do ADPF salvo
   `AUDIO_ADPF=1`.
-- **Opcionais do toolkit em teste** (todos desligados por padrão):
-  `SPURS_SLOT_WAKE` (acorda um worker do SPURS em vez de todos),
-  `SPURS_POKE`, `SPURS_PM_SPIN_US`, `PS3_USLEEP_WFE_US`. As escritas de
+- **Opcionais do toolkit medidos sem ganho** (desligados por padrão):
+  `SPURS_POKE`, `SPURS_PM_SPIN_US`, `PS3_USLEEP_WFE_US` e um `SPURS_POLL_US`
+  menor (100 us perdeu 0,7 a 1,5 fps; 250 us igual ao padrão de 1000). As escritas de
   report/label do RSX agora sinalizam quem espera com `SEV` (sempre ligado).
 
 ### O app (`android/`)
