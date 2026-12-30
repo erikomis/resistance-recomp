@@ -133118,10 +133118,10 @@ index 0000000..f9b86de
 +}
 diff --git a/tools/host_window/host_display.h b/tools/host_window/host_display.h
 new file mode 100644
-index 0000000..d0cbfaa
+index 0000000..8d4e1fd
 --- /dev/null
 +++ b/tools/host_window/host_display.h
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,191 @@
 +/*
 + * ps3recomp - the window host's display options (host_window.m)
 + *
@@ -133295,13 +133295,30 @@ index 0000000..d0cbfaa
 +    if (k < 1.0) { *w = floor(*w * k); *h = floor(*h * k); }
 +}
 +
++/* Minimum presentation duration (for Metal presentDrawable:afterMinimumDuration:)
++ * when VSync is on and the game publishes at a steady integer divisor of the
++ * display refresh (e.g., 60 fps or 30 fps on a 120 Hz ProMotion screen, or
++ * 30 fps on a 60 Hz screen). Prevents recurring 8.33 / 25.00 ms judder when
++ * render/copy jitter crosses a ProMotion scanout edge, while returning 0.0 for
++ * VSync off, native-refresh output (k <= 1), or variable/dipped frame rates so
++ * heavy scenes are never held back. */
++static inline double hd_present_min_duration(double avg_pub_s, double refresh_s, int vsync_on)
++{
++    if (!vsync_on || !(avg_pub_s > 0.0) || !(refresh_s > 0.001) || refresh_s > 0.05) return 0.0;
++    const double ratio = avg_pub_s / refresh_s;
++    const double k = floor(ratio + 0.5);
++    if (k < 2.0 || k > 8.0) return 0.0;
++    if (fabs(ratio - k) > 0.15) return 0.0;
++    return (k - 0.5) * refresh_s;
++}
++
 +#endif /* PS3RECOMP_HOST_DISPLAY_H */
 diff --git a/tools/host_window/host_window.m b/tools/host_window/host_window.m
 new file mode 100644
-index 0000000..1cfa309
+index 0000000..c0ed120
 --- /dev/null
 +++ b/tools/host_window/host_window.m
-@@ -0,0 +1,1510 @@
+@@ -0,0 +1,1552 @@
 +/*
 + * ps3recomp - host window: one window across an executable swap (macOS)
 + *
@@ -133462,6 +133479,10 @@ index 0000000..1cfa309
 +    dispatch_semaphore_t present_sem;      /* bounds in-flight present command buffers (2 of 3 drawables) */
 +    _Atomic int          present_queued;   /* coalesces wakeups to present_q */
 +    pthread_mutex_t      state_lock;       /* guards surface/option state shared with present_q */
++    int                  vsync_on;         /* mirrors layer.displaySyncEnabled for present_q */
++    double               refresh_s;        /* current screen refresh period (s) for ProMotion cadence */
++    uint64_t             last_pub_tick;    /* present_q only: previous frame publish_time */
++    double               pub_dt_ema;       /* present_q only: smoothed inter-publish interval (s) */
 +    /* the game */
 +    pid_t                child;
 +    int                  closing;
@@ -134037,6 +134058,8 @@ index 0000000..1cfa309
 +    id<MTLTexture> src = g.tex[slot];
 +    const int want_up   = g.upscale_on;
 +    const int want_down = g.down_on;
++    const int vsync_on  = g.vsync_on;
++    const double refresh_s = g.refresh_s;
 +    const float fx_sh   = g.fx_sharpness;
 +    const int take_shot = g.shot_pending;
 +    if (take_shot) g.shot_pending = 0;
@@ -134114,8 +134137,24 @@ index 0000000..1cfa309
 +            }
 +        }
 +        const uint64_t published = atomic_load(&g.ctl->publish_time[slot]);
++        if (published && g.last_pub_tick && published > g.last_pub_tick) {
++            const double dt = (double)(published - g.last_pub_tick) * g.tick_to_s;
++            if (dt > 0.002 && dt < 0.25)
++                g.pub_dt_ema = g.pub_dt_ema > 0.0 ? (g.pub_dt_ema * 0.8 + dt * 0.2) : dt;
++            else
++                g.pub_dt_ema = 0.0;
++        } else if (!published) {
++            g.pub_dt_ema = 0.0;
++        }
++        g.last_pub_tick = published;
++        const double min_dur = hd_present_min_duration(g.pub_dt_ema, refresh_s, vsync_on);
 +        [drawable addPresentedHandler:^(id<MTLDrawable> d) { note_presented(d.presentedTime, published); }];
-+        [cb presentDrawable:drawable];
++        if (min_dur > 0.0) {
++            if (@available(macOS 10.15.4, *)) [cb presentDrawable:drawable afterMinimumDuration:min_dur];
++            else [cb presentDrawable:drawable];
++        } else {
++            [cb presentDrawable:drawable];
++        }
 +        const int path_down = down && !fallback, path_up = scale && !fallback, path_cas = sharp > 0.0f;
 +        [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
 +            const MTLCommandBufferStatus st = done.status;
@@ -134425,6 +134464,18 @@ index 0000000..1cfa309
 +    return g.borderless ? HD_BORDERLESS : native_fullscreen() ? HD_FULLSCREEN : HD_WINDOWED;
 +}
 +
++static void update_refresh_rate(void)
++{
++    NSScreen* scr = (g.window && g.window.screen) ? g.window.screen : [NSScreen mainScreen];
++    NSInteger hz = 60;
++    if (@available(macOS 12.0, *)) {
++        if (scr && scr.maximumFramesPerSecond > 0) hz = scr.maximumFramesPerSecond;
++    }
++    pthread_mutex_lock(&g.state_lock);
++    g.refresh_s = hz > 0 ? 1.0 / (double)hz : (1.0 / 60.0);
++    pthread_mutex_unlock(&g.state_lock);
++}
++
 +/* The input tick: the in-game menu's requests (control page), and what is in
 + * effect for it to show. */
 +static void display_tick(void)
@@ -134433,6 +134484,9 @@ index 0000000..1cfa309
 +    int32_t v;
 +    if ((v = rsx_host_display_take(&g.ctl->want_vsync)) >= 0 && g.layer) {
 +        g.layer.displaySyncEnabled = v ? YES : NO;
++        pthread_mutex_lock(&g.state_lock);
++        g.vsync_on = v ? 1 : 0;
++        pthread_mutex_unlock(&g.state_lock);
 +        fprintf(stderr, "[host window] vsync %s (in-game menu)\n", v ? "on" : "off");
 +    }
 +    if ((v = rsx_host_display_take(&g.ctl->want_window_mode)) >= 0 && v <= HD_BORDERLESS) {
@@ -134520,7 +134574,8 @@ index 0000000..1cfa309
 +- (void)toggleFullScreenStyle:(id)sender { (void)sender; toggle_fullscreen(g.fs_style); }
 +- (void)saveScreenshot:(id)sender { (void)sender; request_screenshot(); }
 +- (void)windowDidResize:(NSNotification*)note { (void)note; keep_drawable(); }
-+- (void)windowDidChangeBackingProperties:(NSNotification*)note { (void)note; keep_drawable(); }
++- (void)windowDidChangeBackingProperties:(NSNotification*)note { (void)note; update_refresh_rate(); keep_drawable(); }
++- (void)windowDidChangeScreen:(NSNotification*)note { (void)note; update_refresh_rate(); keep_drawable(); }
 +- (void)windowDidEnterFullScreen:(NSNotification*)note { (void)note; keep_drawable(); }
 +- (void)windowDidExitFullScreen:(NSNotification*)note
 +{
@@ -134621,6 +134676,10 @@ index 0000000..1cfa309
 +    g.layer.contentsGravity = kCAGravityResizeAspect;
 +    g.layer.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
 +    g.layer.displaySyncEnabled = vsync ? YES : NO;   /* PS3_VSYNC */
++    pthread_mutex_lock(&g.state_lock);
++    g.vsync_on = vsync ? 1 : 0;
++    pthread_mutex_unlock(&g.state_lock);
++    update_refresh_rate();
 +    NSView* view = g.window.contentView;
 +    view.wantsLayer = YES;
 +    view.layer = g.layer;
@@ -134814,10 +134873,10 @@ index 0000000..1cfa309
 +}
 diff --git a/tools/host_window/test_host_display.c b/tools/host_window/test_host_display.c
 new file mode 100644
-index 0000000..b6ad04a
+index 0000000..0568c45
 --- /dev/null
 +++ b/tools/host_window/test_host_display.c
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,72 @@
 +/* The window host's display options (host_display.h): PS3_WINDOW_MODE,
 + * PS3_WINDOW_SIZE, PS3_VSYNC, PS3_UPSCALE, PS3_DOWNSCALE, and the drawable
 + * fitted for MetalFX upscaling and for supersampling.
@@ -134877,6 +134936,16 @@ index 0000000..b6ad04a
 +    hd_shrink_to(1512, 945, &cw, &ch); assert(cw == 1512 && ch == 850);
 +    cw = 1280; ch = 720;
 +    hd_shrink_to(1512, 945, &cw, &ch); assert(cw == 1280 && ch == 720);
++
++    /* ProMotion / integer-divisor cadence lock (afterMinimumDuration) */
++    const double r120 = 1.0 / 120.0, r60 = 1.0 / 60.0;
++    assert(fabs(hd_present_min_duration(1.0 / 60.0, r120, 1) - 1.5 * r120) < 1e-6);   /* 60 fps on 120 Hz -> 12.5 ms */
++    assert(fabs(hd_present_min_duration(1.0 / 30.0, r120, 1) - 3.5 * r120) < 1e-6);   /* 30 fps on 120 Hz -> 29.17 ms */
++    assert(fabs(hd_present_min_duration(1.0 / 30.0, r60,  1) - 1.5 * r60)  < 1e-6);   /* 30 fps on 60 Hz -> 25 ms */
++    assert(hd_present_min_duration(1.0 / 120.0, r120, 1) == 0.0);                     /* native 120 fps: uncapped */
++    assert(hd_present_min_duration(1.0 / 60.0,  r60,  1) == 0.0);                     /* native 60 fps on 60 Hz */
++    assert(hd_present_min_duration(1.0 / 45.0,  r120, 1) == 0.0);                     /* variable heavy scene: never held back */
++    assert(hd_present_min_duration(1.0 / 60.0,  r120, 0) == 0.0);                     /* VSync off: disabled */
 +    printf("test_host_display: ok\n");
 +    return 0;
 +}

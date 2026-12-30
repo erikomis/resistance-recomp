@@ -79,5 +79,7 @@ jobs:
           done < <(git ls-files -z '*.sh')
           exit $bad
 
-      - name: decrypt_self.py self-test
-        run: python -I tools/decrypt_self.py --selftest
+      - name: decrypt_self.py and decrypt_iso.py self-tests
+        run: |
+          python -I tools/decrypt_self.py --selftest
+          python -I tools/decrypt_iso.py --selftest
