@@ -575,9 +575,17 @@ void res_android_setup(int* argc, char*** argv)
     set_default("VK_SUB_BATCH_MAX", "0");
     /* 120 Hz vblank + real-time timesteps (RES_UNLOCK_FPS=1) paired with our
      * 30.0 FPS frame pacer (RES_FPS_CAP=30) keeps gameplay locked at 30 FPS
-     * without halving to 20 FPS when a frame occasionally crosses 33.3 ms. */
+     * without halving to 20 FPS when a frame occasionally crosses 33.3 ms.
+     * PS3RECOMP_VK_FRAME_RATE defaults to RES_FPS_CAP (when 24..120) so
+     * Android 11+ SurfaceFlinger locks 90/120 Hz panels to an exact multiple
+     * of the target cadence (ANativeWindow_setFrameRate fixed-source), saving
+     * heat/power and eliminating micro-judder; =0 in env.txt turns it off. */
     set_default("RES_UNLOCK_FPS", "1");
     set_default("RES_FPS_CAP", "30");
+    if (const char* cap = getenv("RES_FPS_CAP"); cap && *cap) {
+        const int hz = atoi(cap);
+        if (hz >= 24 && hz <= 120) set_default("PS3RECOMP_VK_FRAME_RATE", cap);
+    }
     set_default("PS3_FRAMECLOCK_US", "500");
     /* Adreno clocks held up while in front, and Android's performance hints
      * (ADPF) for the PPU, RSX and SPU threads; 0 turns either off. */

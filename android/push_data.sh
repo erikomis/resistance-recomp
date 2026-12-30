@@ -56,6 +56,13 @@ for p in $parts; do
             hdiutil attach -readonly "$ISO" >/dev/null || die "mount failed"
         fi
         [ -d "$MNT/PS3_GAME" ] || die "the ISO did not mount at $MNT (RES_MOUNT=...)"
+        if [ -f "$R/tools/env.sh" ]; then
+            PS3_VFS_ROOT=$MNT RES_DISC_IMAGE=${RES_DISC_IMAGE:-$ISO}
+            export PS3_VFS_ROOT RES_DISC_IMAGE
+            source "$R/tools/env.sh"
+            res_ensure_decrypted_disc || die "disc is encrypted and could not be decrypted"
+            MNT=$PS3_VFS_ROOT
+        fi
         need=$(du -sk "$MNT/PS3_GAME" | cut -f1)
         [ "$free_kb" -gt $((need + 4*1024*1024)) ] || die "not enough space on the device for the disc"
         items=(PS3_GAME); [ -f "$MNT/PS3_DISC.SFB" ] && items+=(PS3_DISC.SFB)
