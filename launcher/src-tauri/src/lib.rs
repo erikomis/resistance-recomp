@@ -517,6 +517,55 @@ fn disc_title_id(root: &Path) -> Option<String> {
     read_sfo(&root.join("PS3_GAME/PARAM.SFO")).and_then(|v| v.get("TITLE_ID").cloned())
 }
 
+/// True when a mounted disc's EBOOT.BIN is still disc-encrypted (Redump
+/// AES-128-CBC ISO: PARAM.SFO in region 0 is readable so hdiutil mounts it,
+/// but EBOOT.BIN does not start with SCE\0 or \x7fELF).
+pub(crate) fn disc_is_encrypted(root: &Path) -> bool {
+    let Ok(mut f) = fs::File::open(root.join("PS3_GAME/USRDIR/EBOOT.BIN")) else { return false };
+    let mut magic = [0u8; 4];
+    if f.read_exact(&mut magic).is_err() {
+        return false;
+    }
+    magic != *b"SCE\0" && magic != *b"\x7fELF"
+}
+
+/// Matching .dkey / .key file beside `image` (same rule as tools/decrypt_iso.py).
+pub(crate) fn find_dkey_for_iso(image: &Path) -> Option<PathBuf> {
+    let stem = image.with_extension("");
+    let raw = s(image);
+    for cand in [
+        stem.with_extension("dkey"),
+        PathBuf::from(format!("{raw}.dkey")),
+        stem.with_extension("DKEY"),
+        PathBuf::from(format!("{raw}.DKEY")),
+        stem.with_extension("key"),
+        PathBuf::from(format!("{raw}.key")),
+    ] {
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    let dir = image.parent()?;
+    let dkeys: Vec<PathBuf> = fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dkey")))
+        .collect();
+    if dkeys.len() == 1 {
+        Some(dkeys[0].clone())
+    } else {
+        None
+    }
+}
+
+/// Previously decrypted copy written by tools/env.sh (res_ensure_decrypted_disc).
+fn decrypted_iso_for(image: &Path) -> Option<PathBuf> {
+    let stem = image.file_stem()?.to_string_lossy();
+    let cand = data_root().join("disc").join(format!("{stem}.decrypted.iso"));
+    cand.is_file().then_some(cand)
+}
+
 /// The places a disc can be mounted: the volumes under /Volumes (macOS), or
 /// the drive roots A:\ to Z:\ (Windows).
 fn volume_roots() -> Vec<PathBuf> {
@@ -674,6 +723,10 @@ fn attach_image(image: &Path) -> Result<PathBuf, String> {
     if !cfg!(target_os = "macos") {
         return Err("mounting a disc image is macOS and Windows only".into());
     }
+    // Prefer an already-decrypted copy created by tools/decrypt_iso.py.
+    let target = decrypted_iso_for(image).unwrap_or_else(|| image.to_path_buf());
+    let orig = image;
+    let image = target.as_path();
     // already attached (Finder, or an earlier run): its mount points. The
     // image is matched by its real path too, so a symlinked or differently
     // spelled path finds the same attachment.
@@ -681,8 +734,19 @@ fn attach_image(image: &Path) -> Result<PathBuf, String> {
     let real = fs::canonicalize(image).map(|p| s(&p)).unwrap_or_else(|_| img.clone());
     let same = |i: &str| i == img || i == real || fs::canonicalize(i).is_ok_and(|p| s(&p) == real);
     let attached_here = || -> Vec<String> { attached_images().into_iter().filter(|(i, _)| same(i)).flat_map(|(_, m)| m).collect() };
+    let check_enc = |r: PathBuf| -> Result<PathBuf, String> {
+        if disc_is_encrypted(&r) && find_dkey_for_iso(orig).is_none() {
+            return Err(format!(
+                "{}: this PS3 disc image is encrypted (Redump format) and no .dkey file was found beside it. \
+                 Place its matching .dkey file in the same folder as the .iso so the installer can decrypt it automatically, \
+                 or decrypt the .iso first (e.g. with PS3Dec).",
+                orig.display()
+            ));
+        }
+        Ok(r)
+    };
     if let Some(r) = attached_here().iter().find_map(|p| disc_in_volume(Path::new(p))) {
-        return Ok(r);
+        return check_enc(r);
     }
     let out = Command::new("/usr/bin/hdiutil")
         .args(["attach", "-readonly", "-plist"])
@@ -704,7 +768,7 @@ fn attach_image(image: &Path) -> Result<PathBuf, String> {
             }
         }
         if let Some(r) = mps.iter().find_map(|p| disc_in_volume(Path::new(p))) {
-            return Ok(r);
+            return check_enc(r);
         }
         if !out.status.success() && mps.is_empty() {
             return Err(format!("hdiutil attach: {}", String::from_utf8_lossy(&out.stderr).trim()));
@@ -3023,6 +3087,9 @@ fn start_rebuild(app: AppHandle, state: State<'_, AppState>, req: RebuildRequest
     if let Some(d) = find_disc(&st) {
         cmd.env("PS3_VFS_ROOT", d);
     }
+    if !st.disc_image.trim().is_empty() {
+        cmd.env("RES_DISC_IMAGE", st.disc_image.trim());
+    }
     if let Some(j) = req.jobs.filter(|j| *j > 0) {
         cmd.env("JOBS", j.to_string());
     }
@@ -3314,6 +3381,9 @@ pub(crate) fn install_job(pull: bool) -> Result<InstallJob, InstallError> {
         .stderr(Stdio::piped());
     if let Some(d) = &disc {
         cmd.env("PS3_VFS_ROOT", d);
+    }
+    if !st.disc_image.trim().is_empty() {
+        cmd.env("RES_DISC_IMAGE", st.disc_image.trim());
     }
     if st.jobs > 0 {
         cmd.env("JOBS", st.jobs.to_string());
@@ -4688,6 +4758,27 @@ mod tests {
         assert!(!deps_ready(&t));
         fs::write(t.join("manifest.txt"), "cmake 4.4.4\n").unwrap();
         assert!(deps_ready(&t));
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn encrypted_disc_and_dkey_detection() {
+        let t = tmp("enc-disc");
+        let usr = t.join("PS3_GAME/USRDIR");
+        fs::create_dir_all(&usr).unwrap();
+        let eb = usr.join("EBOOT.BIN");
+        fs::write(&eb, b"SCE\0\x00\x00\x00\x02").unwrap();
+        assert!(!disc_is_encrypted(&t));
+        fs::write(&eb, b"\x7fELF\x02\x02\x01\x66").unwrap();
+        assert!(!disc_is_encrypted(&t));
+        fs::write(&eb, b"\xde\xad\xbe\xef\x01\x02\x03\x04").unwrap();
+        assert!(disc_is_encrypted(&t));
+        let iso = t.join("Resistance.iso");
+        fs::write(&iso, b"").unwrap();
+        assert!(find_dkey_for_iso(&iso).is_none());
+        let dkey = t.join("Resistance.dkey");
+        fs::write(&dkey, b"00112233445566778899aabbccddeeff").unwrap();
+        assert_eq!(find_dkey_for_iso(&iso), Some(dkey));
         let _ = fs::remove_dir_all(&t);
     }
 }

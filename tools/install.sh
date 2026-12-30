@@ -77,7 +77,7 @@ export PY=$venv/bin/python
 
 # decrypt: only while an ELF is missing (the step itself skips one that is there).
 if [ ! -f "$RES_GAME/EBOOT.elf" ] || [ ! -f "$RES_GAME/modules/game.elf" ]; then
-    res_disc || fail "the disc is not mounted: mount your Resistance: Fall of Man (BCUS98107) disc image and run this again."
+    res_ensure_decrypted_disc || fail "the disc is not mounted or is still encrypted (see above)."
     "$here/rebuild.sh" decrypt
 else
     say "decrypt (the ELFs are there, skipped)"

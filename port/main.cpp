@@ -115,6 +115,7 @@ void     cellGcm_rsx_process_fifo(void);      /* drain get -> put */
  * the inFAMOUS 2 port): the frame-clock loop's wait between passes. Weak, so
  * the loop sleeps as before when it is absent. */
 #ifndef _WIN32
+uint64_t host_monotonic_ns(void);
 __attribute__((weak)) void cellGcm_frameclock_wait(unsigned poll_us, unsigned until_tick_us);
 #endif
 unsigned cellGcm_flip_request_count(void);
@@ -645,18 +646,27 @@ static DWORD WINAPI frame_clock(LPVOID)
     int clock_us = 1000;
     { const char* e = getenv("PS3_FRAMECLOCK_US"); if (e && atoi(e) > 0) clock_us = atoi(e); }
     /* PS3_VBLANK_HZ=<hz> (10..1000): the vblank rate, which also bounds the
-     * flip rate. Default one tick per 16 ms (62.5 Hz). */
-    ULONGLONG vblank_us = 16000;
+     * flip rate. Default exact 60.0 Hz (16.6667 ms) on a nanosecond rational
+     * accumulator -- the old 16000 us (62.5 Hz) integer millisecond clock
+     * beat against 60/120 Hz macOS VSync displays at 2.5 Hz (1.25 Hz at
+     * 30 fps) and ran vblank-paced video +4.17% faster than 48 kHz audio. */
+    double vblank_hz = 60.0;
     const char* vhz = getenv("PS3_VBLANK_HZ");
     if (vhz || g_res_vblank_hz > 0) {
         const double hz = vhz ? atof(vhz) : g_res_vblank_hz;
-        if (hz >= 10 && hz <= 1000) {
-            vblank_us = (ULONGLONG)(1e6 / hz + 0.5);
-            fprintf(stderr, "[rsx] vblank %.2f Hz (%llu us)\n", hz,
-                    (unsigned long long)vblank_us);
+        if (hz >= 10.0 && hz <= 1000.0) {
+            vblank_hz = hz;
+            fprintf(stderr, "[rsx] vblank %.2f Hz (%.1f us)\n", hz, 1e6 / hz);
         }
     }
-    ULONGLONG next_tick = GetTickCount64() * 1000;   /* us */
+    const double tick_period_ns = 1e9 / vblank_hz;
+#ifndef _WIN32
+    uint64_t tick_epoch_ns = host_monotonic_ns();
+#else
+    uint64_t tick_epoch_ns = (uint64_t)GetTickCount64() * 1000000ull;
+#endif
+    uint64_t tick_count = 0;
+    uint64_t next_tick_ns = tick_epoch_ns;
     ULONGLONG last_pump = 0;
 
     /* PS3_RSX_AUTORELEASE (default 1; =0 is the old loop), from the
@@ -684,16 +694,23 @@ static DWORD WINAPI frame_clock(LPVOID)
          * to do or the next vblank tick, whichever is first (off, or no
          * doorbell in the toolkit: the plain usleep). */
         if (&cellGcm_frameclock_wait) {
-            const long long left_us = (long long)(next_tick - GetTickCount64() * 1000);
-            cellGcm_frameclock_wait((unsigned)clock_us, left_us > 0 ? (unsigned)left_us : 0u);
+            const uint64_t cur_ns = host_monotonic_ns();
+            const unsigned left_us = next_tick_ns > cur_ns
+                ? (unsigned)((next_tick_ns - cur_ns + 999ull) / 1000ull) : 0u;
+            cellGcm_frameclock_wait((unsigned)clock_us, left_us);
         } else
             usleep((useconds_t)clock_us);
 #endif
+#ifndef _WIN32
+        const uint64_t now_ns = host_monotonic_ns();
+        const ULONGLONG now = (ULONGLONG)(now_ns / 1000000ull);
+#else
         ULONGLONG now = GetTickCount64();
-        const ULONGLONG now_us = now * 1000;
+        const uint64_t now_ns = (uint64_t)now * 1000000ull;
+#endif
 
         int fired = 0;
-        while ((long long)(now_us - next_tick) >= 0 && fired < 240) {
+        while ((int64_t)(now_ns - next_tick_ns) >= 0 && fired < 240) {
             cellGcmTickVBlank();
             cellGcmTickFlip();
             /* Present a pending flip BEFORE draining any further. The flip
@@ -707,10 +724,15 @@ static DWORD WINAPI frame_clock(LPVOID)
              * labels the game's per-frame logic blocks on, so it has to keep
              * advancing at 60 Hz even while present() throttles. */
             if (rsx_ok) cellGcm_rsx_process_fifo();
-            next_tick += vblank_us;      /* ~60 Hz by default */
+            tick_count++;
+            next_tick_ns = tick_epoch_ns + (uint64_t)((double)tick_count * tick_period_ns + 0.5);
             fired++;
         }
-        if (fired >= 240) next_tick = now_us;   /* fell too far behind -- resync */
+        if (fired >= 240) {                     /* fell too far behind -- resync */
+            tick_epoch_ns = now_ns;
+            tick_count = 0;
+            next_tick_ns = now_ns;
+        }
 
         /* Drain at the outer cadence too, not only on the 16 ms tick: titles
          * fence every render pass on a label the drain writes, and one wave of

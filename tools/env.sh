@@ -162,6 +162,80 @@ res_disc() {
 }
 export PS3_VFS_ROOT
 
+# res_disc_encrypted -> 0 when the mounted disc's EBOOT.BIN is still
+# disc-encrypted (Redump AES-128-CBC ISO: PARAM.SFO in region 0 is readable
+# so hdiutil mounts it, but EBOOT.BIN does not begin with SCE\0 or \x7fELF).
+res_disc_encrypted() {
+    local eb="$PS3_VFS_ROOT/PS3_GAME/USRDIR/EBOOT.BIN"
+    [ -r "$eb" ] || return 1
+    local magic
+    magic=$(LC_ALL=C od -An -tx1 -N4 "$eb" 2>/dev/null | tr -d ' \n')
+    [ "$magic" != "53434500" ] && [ "$magic" != "7f454c46" ]
+}
+
+# res_iso_for_mount <mount_point> -> prints the backing .iso path via
+# hdiutil info on macOS when $RES_DISC_IMAGE is not set.
+res_iso_for_mount() {
+    local mp=$1
+    if [ -n "$RES_DISC_IMAGE" ] && [ -f "$RES_DISC_IMAGE" ]; then
+        print -r -- "$RES_DISC_IMAGE"; return 0
+    fi
+    command -v hdiutil >/dev/null 2>&1 || return 1
+    "$PY" -I - "$mp" <<'PY'
+import os, plistlib, subprocess, sys
+want = os.path.realpath(sys.argv[1])
+raw = subprocess.check_output(['/usr/bin/hdiutil', 'info', '-plist'])
+info = plistlib.loads(raw)
+for img in info.get('images', []):
+    ip = img.get('image-path', '')
+    for ent in img.get('system-entities', []):
+        mp = ent.get('mount-point', '')
+        if mp and (mp == want or os.path.realpath(mp) == want):
+            if ip: print(ip); sys.exit(0)
+sys.exit(1)
+PY
+}
+
+# res_ensure_decrypted_disc -> if PS3_VFS_ROOT points at a Redump-encrypted
+# PS3 .iso, decrypt it automatically with tools/decrypt_iso.py (using the
+# matching .dkey beside the .iso or $RES_ISO_DKEY), mount the decrypted image
+# on macOS, and update PS3_VFS_ROOT.
+res_ensure_decrypted_disc() {
+    res_disc || return 1
+    res_disc_encrypted || return 0
+    local iso dec_dir dec_iso new_mp
+    iso=$(res_iso_for_mount "$PS3_VFS_ROOT") || iso=
+    if [ -z "$iso" ] || [ ! -f "$iso" ]; then
+        echo "ERROR: $PS3_VFS_ROOT/PS3_GAME/USRDIR/EBOOT.BIN is still disc-encrypted (Redump ISO)," >&2
+        echo "and the source .iso file could not be located. Decrypt your .iso first (or pass RES_DISC_IMAGE=<path.iso>)." >&2
+        return 1
+    fi
+    dec_dir="${RES_DEC_ISO_DIR:-$HOME/Library/Application Support/resistance-recomp/disc}"
+    dec_iso="$dec_dir/${${iso:t}:r}.decrypted.iso"
+    if [ ! -f "$dec_iso" ] || ! "$PY" -I "$RES_ROOT/tools/decrypt_iso.py" --check "$dec_iso" >/dev/null 2>&1; then
+        echo "==> decrypting PS3 disc image (${iso:t})"
+        "$PY" -I "$RES_ROOT/tools/decrypt_iso.py" "$iso" -o "$dec_iso" || return 1
+    else
+        echo "==> using previously decrypted disc image ($dec_iso)"
+    fi
+    if command -v hdiutil >/dev/null 2>&1; then
+        /usr/bin/hdiutil detach "$PS3_VFS_ROOT" >/dev/null 2>&1 || true
+        new_mp=$("$PY" -I - "$dec_iso" <<'PY'
+import plistlib, subprocess, sys
+raw = subprocess.check_output(['/usr/bin/hdiutil', 'attach', '-readonly', '-plist', sys.argv[1]])
+info = plistlib.loads(raw)
+for ent in info.get('system-entities', []):
+    mp = ent.get('mount-point', '')
+    if mp: print(mp); sys.exit(0)
+sys.exit(1)
+PY
+        ) || { echo "ERROR: could not mount decrypted image $dec_iso" >&2; return 1; }
+        PS3_VFS_ROOT=$new_mp
+        export PS3_VFS_ROOT
+        echo "  mounted decrypted disc at $PS3_VFS_ROOT"
+    fi
+}
+
 # res_rpcs3 -> prints the RPCS3 executable (RPCS3=<path>, ~/Applications,
 # /Applications, or rpcs3 on PATH). Only a fallback for res_decrypt now.
 res_rpcs3() {

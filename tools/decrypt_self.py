@@ -217,7 +217,7 @@ class Self:
     def __init__(self, data: bytes):
         self.d = data
         if len(data) < 0x70 or data[:4] != b'SCE\0':
-            raise SelfError('not a SELF (no SCE\\0 magic)')
+            raise SelfError('not a SELF (no SCE\\0 magic -- if this came from a Redump .iso, the disc image itself is still encrypted; decrypt it with tools/decrypt_iso.py or place its .dkey beside the .iso)')
         (_, self.version, self.key_revision, self.header_type, self.meta_off,
          self.header_len, self.data_len) = struct.unpack_from('>4sIHHIQQ', data, 0)
         if self.header_type != 1:

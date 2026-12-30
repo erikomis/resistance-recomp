@@ -47,6 +47,10 @@
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
+#elif defined(__APPLE__)
+#include <mach/mach_time.h>
+#include <time.h>
+#include <unistd.h>
 #endif
 
 extern "C" {
@@ -172,13 +176,17 @@ extern "C" void res_campaign_frame(void)
                             "(RES_FRAME_CAP_FIX=0 keeps it)\n");
     }
 
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
     static int s_init = 0;
     static uint64_t s_period_ns = 0;
     static uint64_t s_next_due_ns = 0;
     static uint64_t s_last_wake_ns = 0;
+#ifdef __APPLE__
+    static mach_timebase_info_data_t s_tb = { 0, 0 };
+#endif
     if (!s_init) {
         s_init = 1;
+#ifdef __linux__
         /* RES_TIMERSLACK_NS (default 1000): this thread's timer slack, for
          * the pacer's sleeps. inFAMOUS 1 runs 50000 (50 us): wakeups batch
          * with others, fewer early wakes for the cores (a heat A/B). */
@@ -187,15 +195,35 @@ extern "C" void res_campaign_frame(void)
             const long v = ts && *ts ? atol(ts) : 1000L;
             prctl(PR_SET_TIMERSLACK, (unsigned long)(v >= 1 && v <= 1000000 ? v : 1000L), 0, 0, 0);
         }
+#endif
+#ifdef __APPLE__
+        mach_timebase_info(&s_tb);
+#endif
 #ifdef __ANDROID__
         ps3_android_adpf_register_thread((int32_t)syscall(SYS_gettid));
 #endif
         const char* e = getenv("RES_FPS_CAP");
-        const double hz = e && *e ? atof(e) : 0.0;
+        double hz = 0.0;
+        if (e && *e) {
+            hz = atof(e);
+        }
+#ifdef __APPLE__
+        else if (g_res_unlock_fps) {
+            /* With 60 fps unlocked and VSync on (default), pace gameplay cleanly
+             * to 60.0 Hz while vblank ticks at 120 Hz. Without a pacer, the
+             * campaign ran uncapped at 50-95 fps into a 60 Hz CAMetalLayer and
+             * dropped 20-35% of frames irregularly, making 60 fps feel choppy.
+             * Set RES_FPS_CAP=0 (or PS3_VSYNC=0) for uncapped. */
+            const char* vs = getenv("PS3_VSYNC");
+            const bool vsync_off = vs && vs[0] == '0' && vs[1] == '\0';
+            if (!vsync_off) hz = 60.0;
+        }
+#endif
         if (hz >= 10.0 && hz <= 240.0) {
             s_period_ns = (uint64_t)(1e9 / hz + 0.5);
-            fprintf(stderr, "[patch] RES_FPS_CAP=%.2f Hz (%llu us frame pacer)\n",
-                    hz, (unsigned long long)(s_period_ns / 1000));
+            fprintf(stderr, "[patch] frame pacer %.2f Hz (%llu us%s)\n",
+                    hz, (unsigned long long)(s_period_ns / 1000),
+                    (e && *e) ? ", RES_FPS_CAP" : ", 60 fps vsync");
         }
     }
 
@@ -255,8 +283,14 @@ extern "C" void res_campaign_frame(void)
             if (rem > 150000ULL) {
                 uint64_t slp = rem - 100000ULL;
                 if (slp > 10000000ULL) slp = 10000000ULL;
+#ifdef __APPLE__
+                const uint64_t ticks = (slp / s_tb.numer) * s_tb.denom +
+                                       (slp % s_tb.numer) * s_tb.denom / s_tb.numer;
+                mach_wait_until(mach_absolute_time() + ticks);
+#else
                 struct timespec ts = { 0, (long)slp };
                 nanosleep(&ts, nullptr);
+#endif
             } else {
 #if defined(__aarch64__)
                 __asm__ __volatile__("yield" ::: "memory");

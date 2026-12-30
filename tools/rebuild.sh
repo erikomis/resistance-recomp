@@ -86,7 +86,7 @@ for s in $steps; do
     toolkit)
         say "toolkit"; "$here/setup_toolkit.sh" "$TK" ;;
     decrypt)
-        say "decrypt"; res_disc
+        say "decrypt"; res_ensure_decrypted_disc
         decrypt_one "$PS3_VFS_ROOT/PS3_GAME/USRDIR/EBOOT.BIN" "$RES_GAME" EBOOT.elf $EBOOT_SHA
         decrypt_one "$PS3_VFS_ROOT/PS3_GAME/USRDIR/game.self" "$RES_GAME/modules" game.elf $GAME_SHA ;;
     analyse)
