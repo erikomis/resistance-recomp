@@ -72,7 +72,7 @@ atualizado quando mudar o estado do projeto, a versão do jogo suportada ou as p
 | Atualização v1.7 do jogo na campanha | ✅ quando você tem os arquivos da atualização; os menus continuam na 01.00 |
 | O app: instalação com um clique a partir do seu disco, recompilação, jogar, ajustes, saves | ✅ |
 | Multiplayer online | 🚧 pelo [PS Rewired](https://psrewired.com), um servidor da comunidade que lista o jogo ([plano](ROADMAP.pt-BR.md#multiplayer-online-pelo-ps-rewired-futuro)): o Online Game chega ao lobby do PS Rewired com os menus v1.7 (2026-11-11): a lista de partidas, criar uma partida; uma partida completa e um botão "Jogar online" no app são os próximos passos |
-| Android (arm64, Vulkan) | 🧪 **experimental, recém-começado** (2026-12-12): menus, vídeos e gameplay da campanha com um DualSense num tablet (Adreno 825); falhas de renderização, 10–28 fps nas cenas pesadas e um travamento da física ainda em aberto; sem APK, você compila ([abaixo](#android-experimental)) |
+| Android (arm64, Vulkan) | 🧪 **experimental, recém-começado** (2026-12-12): menus, vídeos e gameplay da campanha com um DualSense num tablet (Adreno 825); cerca de 29–30 fps nas fases da campanha em 720p (31/12/2026: fase 52 com média 29,8, mínimo 24; fase 41 com 29,4) com quedas curtas em viradas pesadas de câmera; um travamento raro da física ainda em observação; sem APK, você compila ([abaixo](#android-experimental)) |
 | Linux e Windows | ⏳ sem suporte (existe uma prévia do launcher para Windows; o jogo em si só compila no macOS) |
 
 A tabela completa, com o que foi cada correção, está em

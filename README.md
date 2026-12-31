@@ -71,7 +71,7 @@ updated when the project status, supported game version or target platforms chan
 | Game update v1.7 for the campaign | ✅ when you have the update's files; the menus stay 01.00 |
 | The app: one-click install from your disc, rebuild, play, settings, saves | ✅ |
 | Online multiplayer | 🚧 through [PS Rewired](https://psrewired.com), a community server that lists the game ([plan](ROADMAP.md#online-multiplayer-through-ps-rewired-future)): Online Game reaches PS Rewired's lobby with the v1.7 menus (2026-11-11): the game list, creating a game; a full match and a "Play online" button in the app are next |
-| Android (arm64, Vulkan) | 🧪 **experimental, just started** (2026-12-12): menus, movies and campaign gameplay with a DualSense on one tablet (Adreno 825); rendering glitches, 10–28 fps in heavy scenes and a physics hang still open; no APK, build it yourself ([below](#android-experimental)) |
+| Android (arm64, Vulkan) | 🧪 **experimental, just started** (2026-12-12): menus, movies and campaign gameplay with a DualSense on one tablet (Adreno 825); about 29–30 fps in campaign levels at 720p (2026-12-31: level 52 29.8 mean, min 24; level 41 29.4) with short dips in heavy camera turns; a rare physics hang still under watch; no APK, build it yourself ([below](#android-experimental)) |
 | Linux and Windows | ⏳ not supported (a Windows launcher preview exists; the game itself builds only on macOS) |
 
 The full table, with what each fix was, is in
