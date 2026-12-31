@@ -48,6 +48,14 @@
  *                         magnification (default), 0 = not at all
  *   RES_MOUSE_LOOK_LOG=1  print what the hooks do
  *
+ * Touch (Android): the on-screen look drags (res_touch.cpp) take the same
+ * path, as CoD Mobile and PUBG Mobile do: the view turns by the finger's
+ * travel. On by default where res_touch.cpp is linked:
+ *   RES_TOUCH_LOOK=0      off (the drags only drive the right stick)
+ *   RES_TOUCH_DEG=<f>     degrees per layout unit (1/100 of the screen's
+ *                         short side) at sensitivity 1 (2.4: a third of the
+ *                         screen's height turns ~80 degrees)
+ *
  * The player-object offsets, the options block and the approach are the
  * Resistance PC port's (Psyykosis, MIT), found by its author on 01.00; the
  * v1.7 sites were found by their instruction bytes.
@@ -67,6 +75,9 @@ int cellPad_host_mouse_look_state(int* fed_rx, int* fed_ry);
 int cellPad_host_mouse_look_take(float* dx, float* dy);
 void cellPad_host_set_aiming(int aiming);
 void res_campaign_frame(void);   /* patches.cpp */
+/* res_touch.cpp (Android only; null elsewhere) */
+int res_touch_look_state(int* fed_rx, int* fed_ry) __attribute__((weak));
+int res_touch_look_take(float* dx, float* dy) __attribute__((weak));
 }
 
 namespace {
@@ -91,7 +102,7 @@ void wrf(uint32_t a, float f)
 }
 bool sane_ptr(uint32_t a) { return a >= 0x10000 && a < 0xF0000000u; }
 
-struct Cfg { int on = -1; double deg = 0.07, zoom = 1.0; int log = 0; };
+struct Cfg { int on = -1; double deg = 0.07, zoom = 1.0; int log = 0; int touch = 0; double tdeg = 2.4; };
 Cfg& cfg()
 {
     static Cfg c;
@@ -101,6 +112,13 @@ Cfg& cfg()
         if ((e = getenv("RES_MOUSE_DEG")) && atof(e) > 0.0) c.deg = atof(e);
         if ((e = getenv("RES_MOUSE_ZOOM"))) { c.zoom = atof(e); if (c.zoom < 0) c.zoom = 0; if (c.zoom > 2) c.zoom = 2; }
         c.log = getenv("RES_MOUSE_LOOK_LOG") ? 1 : 0;
+        if (res_touch_look_state && res_touch_look_take) {
+            e = getenv("RES_TOUCH_LOOK");
+            c.touch = !(e && e[0] == '0');
+            if ((e = getenv("RES_TOUCH_DEG")) && atof(e) > 0.0) c.tdeg = atof(e);
+            if (c.touch)
+                fprintf(stderr, "[mouselook] direct touch look (%.2f deg per unit)\n", c.tdeg);
+        }
         if (c.on)
             fprintf(stderr, "[mouselook] direct mouse look, experimental (%.3f deg per point, zoom %.1f)\n",
                     c.deg, c.zoom);
@@ -133,15 +151,41 @@ unsigned long long now_ms()
     return (unsigned long long)ts.tv_sec * 1000ull + (unsigned long long)ts.tv_nsec / 1000000ull;
 }
 
+/* Last time the on-foot look code ran with the direct touch look able to
+ * turn the view (not locked, no scripted turn): res_touch.cpp then stops
+ * feeding the right stick, so the game builds no stick turn of its own (its
+ * rate keeps turning after the finger stops, which would also read as a
+ * scripted turn and hold the touch out). */
+std::atomic<unsigned long long> s_touch_hook_ms{0};
+
 }  // namespace
+
+extern "C" unsigned long long res_touch_direct_ms(void)
+{
+    return s_touch_hook_ms.load(std::memory_order_relaxed);
+}
 
 extern "C" void res_mouselook_pre(ppu_context* ctx)
 {
     res_campaign_frame();   /* the player has control: no frame cap left over (patches.cpp) */
     const uint32_t p = (uint32_t)ctx->gpr[31];
-    if (!cfg().on || !sane_ptr(p)) return;
+    if ((!cfg().on && !cfg().touch) || !sane_ptr(p)) return;
     int frx = 0, fry = 0;
-    if (!cellPad_host_mouse_look_state(&frx, &fry)) return;   /* a controller or the keys: as on PS3 */
+    const bool mouse = cfg().on && cellPad_host_mouse_look_state(&frx, &fry);
+    if (!mouse && cfg().touch) {
+        /* The touch does not feed the stick while this hook runs: a rate here
+         * is the game's own (a scripted turn) whether or not a finger moves. */
+        const float rp = rdf(p + kPitchRate), ry = rdf(p + kYawRate);
+        const unsigned long long t = now_ms();
+        if (std::fabs(rp) > 0.02f || std::fabs(ry) > 0.02f) {
+            if (cfg().log && t >= s_script_until)
+                fprintf(stderr, "[mouselook] touch: game turn (rates %.3f %.3f), touch held 400 ms\n", rp, ry);
+            s_script_until = t + 400;
+        }
+        if (t >= s_script_until && vm_base[p + kLocked] != 1) s_touch_hook_ms = t;
+        return;
+    }
+    if (!mouse) return;   /* a controller or the keys: as on PS3 */
     const float rp = rdf(p + kPitchRate), ry = rdf(p + kYawRate);
     learn(frx, ry, &s_sx, &s_bad_x, "yaw");
     learn(fry, rp, &s_sy, &s_bad_y, "pitch");
@@ -160,9 +204,14 @@ extern "C" void res_mouselook_pre(ppu_context* ctx)
 extern "C" void res_mouselook(ppu_context* ctx)
 {
     const uint32_t p = (uint32_t)ctx->gpr[31];
-    if (!cfg().on || !sane_ptr(p)) return;
-    float dx, dy;
-    int mouse = cellPad_host_mouse_look_take(&dx, &dy);
+    if ((!cfg().on && !cfg().touch) || !sane_ptr(p)) return;
+    float dx = 0.0f, dy = 0.0f;
+    int mouse = cfg().on ? cellPad_host_mouse_look_take(&dx, &dy) : 0;
+    double unit = cfg().deg;
+    if (!mouse && cfg().touch) {
+        mouse = res_touch_look_take(&dx, &dy);
+        unit = cfg().tdeg;
+    }
     /* RES_MOUSE_LOOK_TEST=<points per frame>: a steady move right, for a
      * headless check that the view turns (with RES_MOUSE_LOOK_LOG=1) */
     static const double test = getenv("RES_MOUSE_LOOK_TEST") ? atof(getenv("RES_MOUSE_LOOK_TEST")) : 0.0;
@@ -174,7 +223,7 @@ extern "C" void res_mouselook(ppu_context* ctx)
     s_last_ms = now;
     if (!mouse || stale || now < s_script_until || vm_base[p + kLocked] == 1) return;
     if (dx == 0.0f && dy == 0.0f) return;
-    double k = cfg().deg * kPi / 180.0;
+    double k = unit * kPi / 180.0;
     /* the game's Look Sensitivity, stored as setting/9: 0.5x .. 1.5x */
     const uint32_t c = rd32(p + kOptsPtr);
     const uint32_t o = sane_ptr(c) ? rd32(c + kOpts) : 0;

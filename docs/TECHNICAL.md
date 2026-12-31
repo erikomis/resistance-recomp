@@ -1065,6 +1065,17 @@ the Mac build is unchanged except for the thread-join fix below.
   reads it like any pad; detached while a physical controller is connected.
   The triggers rest at -32768: SDL scales a virtual trigger from the full
   axis range, so a resting 0 read as half pulled and L2/R2 stayed held.
+- **Direct touch look** (`res_touch.cpp`, `mouselook.cpp`, `TouchPad.java`):
+  on foot, a drag on the right side (or on Fire/Aim/Alt) turns the view by
+  the finger's travel through the same hooks as the Mac's direct mouse look,
+  as CoD Mobile and PUBG Mobile do. The game's stick ramp and speed cap made
+  the old drag-to-stick mapping feel slow and floaty. While that hook runs
+  the right stick stays centred, so the game builds no turn of its own;
+  elsewhere (vehicles, turrets, menus) the drags drive the stick as before.
+  The game's Look Sensitivity, the zoom and the editor's "Sensib." scale it.
+  Touch moves are dispatched unbuffered. `RES_TOUCH_LOOK=0` restores the
+  stick, `RES_TOUCH_DEG` sets degrees per 1/100 of the screen's short side
+  (2.4).
 
 ### Performance work (December 2026)
 
@@ -1090,8 +1101,11 @@ listed as a default stays opt-in.
   `RES_RAWSPU_REFETCH=1`, `RES_RAWSPU_WB_GUARD=1`, `SPURS_SLOT_WAKE=1` (wake
   only the SPURS slot given work), `PS3_GCM_DOORBELL=1` (the RSX loop sleeps
   until the guest gives it work), `PS3RECOMP_VK_SWAPCHAIN_MAX_H=1200`, and anti-aliasing through
-  `VK_EXT_multisampled_render_to_single_sampled` (`PS3RECOMP_VK_AA_MSRTSS=1`)
-  in place of the 2x supersampled targets (`PS3RECOMP_NO_2X_AA=1`).
+  `VK_EXT_multisampled_render_to_single_sampled` available as an opt-in
+  (`PS3RECOMP_VK_AA_MSRTSS=1`, off by default since 12/31: its samples last one
+  render pass, and the scene's mid-frame pass breaks left white dotted
+  outlines on silhouettes against the sky) in place of the 2x supersampled
+  targets (`PS3RECOMP_NO_2X_AA=1`).
 - **`port/spinwait.cpp`**: the per-wait state lives in a table keyed by the
   guest thread's context instead of `thread_local` (each access was a TLS
   resolver call in the shared library, 5.8% of the main thread); the job

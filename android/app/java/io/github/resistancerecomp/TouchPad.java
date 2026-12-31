@@ -23,8 +23,13 @@ import android.view.View;
  * - Left half: floating movement stick across the entire free left zone with
  *   smart base follow (instant strafe reversal) and Resistance deadzone
  *   compensation (~23% floor so micro-movements register immediately).
- * - Right half: frame-locked raw-delta camera look (zero dropped micro-aims,
- *   zero stop-sliding drift) across the entire free right zone.
+ * - Right half: direct camera look across the entire free right zone. The
+ *   finger's travel turns the view itself in the game's own look code
+ *   (res_touch.cpp -> mouselook.cpp hooks), like CoD Mobile / PUBG Mobile:
+ *   no stick ramp, no speed cap, no drift. The right stick is still fed from
+ *   the same drags for vehicles and turrets.
+ * - Unbuffered touch dispatch: moves arrive as the panel reports them, not
+ *   batched to the next display frame.
  * - Aim-while-firing / aim-while-ADS: dragging the thumb while holding the
  *   right Fire (R1), Aim/Scope (R3) or Alt Fire (L1) button seamlessly steers
  *   the camera, just like Call of Duty: Mobile and PUBG Mobile.
@@ -41,6 +46,7 @@ public class TouchPad extends View implements InputManager.InputDeviceListener {
     static native void nativeState(int buttons, int lx, int ly, int rx, int ry, int l2, int r2);
     static native void nativeLookDelta(float dxUnits, float dyUnits);
     static native void nativeLookCancel();
+    static native void nativeLookRaw(float dxUnits, float dyUnits);
 
     // SDL_GameControllerButton bits.
     static final int A = 0, B = 1, X = 2, Y = 3, BACK = 4, START = 6,
@@ -151,7 +157,7 @@ public class TouchPad extends View implements InputManager.InputDeviceListener {
     // Right-half camera look zone (finger deltas -> nativeLookDelta).
     private final RectF lookZone = new RectF();
     private int lookPointer = -1;
-    private float lookX, lookY, lookFull, lookMinStep, aimDragSlop, lookSens;
+    private float lookX, lookY, lookFull, aimDragSlop, lookSens;
     private boolean invertY, showLeftFire;
 
     // Compact 8-way tactile cross D-pad.
@@ -348,7 +354,6 @@ public class TouchPad extends View implements InputManager.InputDeviceListener {
         // Normalized units for full turn speed (1.0 per 16.67 ms): tuned for
         // crisp FPS flicks while staying controllable for small headshots.
         lookFull = 1.95f * u / lookSens;
-        lookMinStep = 0.02f * u;
         aimDragSlop = 0.30f * u;
         lookRelease();
     }
@@ -654,6 +659,10 @@ public class TouchPad extends View implements InputManager.InputDeviceListener {
         int pid = e.getPointerId(idx);
         switch (action) {
             case MotionEvent.ACTION_DOWN:
+                // Raw panel rate, no batching to vsync: lower look latency.
+                requestUnbufferedDispatch(e);
+                down(pid, e.getX(idx), e.getY(idx));
+                break;
             case MotionEvent.ACTION_POINTER_DOWN:
                 down(pid, e.getX(idx), e.getY(idx));
                 break;
@@ -726,8 +735,11 @@ public class TouchPad extends View implements InputManager.InputDeviceListener {
 
     private void pushLookDelta(float dx, float dy) {
         if (!attached || editing || lookFull <= 0f) return;
-        if (dx * dx + dy * dy < lookMinStep * lookMinStep) return;
+        if (dx == 0f && dy == 0f) return;
         float sy = invertY ? -dy : dy;
+        // Direct look: every bit of travel counts (no minimum step), in layout
+        // units x sensitivity; the stick gets the same motion as a rate.
+        nativeLookRaw(dx / u * lookSens, sy / u * lookSens);
         nativeLookDelta(dx / lookFull, sy / lookFull);
     }
 

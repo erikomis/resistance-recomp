@@ -630,12 +630,15 @@ void res_android_setup(int* argc, char*** argv)
      * renders 720p, only the final upscale is cheaper. */
     set_default("PS3RECOMP_VK_SWAPCHAIN_MAX_H", "1200");
     /* 2x AA on the narrow scene target through
-     * VK_EXT_multisampled_render_to_single_sampled (resolved in the tile, no
-     * wide target for the Adreno binning bug), with per-sample shading for
-     * alpha-tested cut-outs (fences, gratings): the distant shimmer is gone,
-     * cost within noise (l52 28.4 vs 29.1, l41 26.7 vs 27.1 fps). Off by
-     * itself where the device lacks the extension. =0 in env.txt: no AA. */
-    set_default("PS3RECOMP_VK_AA_MSRTSS", "1");
+     * VK_EXT_multisampled_render_to_single_sampled is OFF by default: the
+     * samples live only inside one render pass, and the scene breaks its pass
+     * mid-frame (depth/colour snapshots, copies), so later draws (sky, fog)
+     * fill the wrong half of edge pixels: white dotted outlines on spikes,
+     * cables and crates against the sky (lossless shots, level 52). AA off is
+     * clean. PS3RECOMP_VK_AA_MSRTSS=1 in env.txt brings it back, with the
+     * nearer-sample depth resolve below. */
+    set_default("PS3RECOMP_VK_AA_MSRTSS", "0");
+    set_default("PS3RECOMP_VK_MSRTSS_ZRESOLVE", "min");
 
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");

@@ -1111,6 +1111,17 @@ do join de threads abaixo.
   físico conectado. Os gatilhos repousam em -32768: o SDL escala um gatilho
   virtual a partir da faixa inteira do eixo, então um 0 em repouso era lido
   como meio apertado e o L2/R2 ficavam pressionados.
+- **Câmera direta por toque** (`res_touch.cpp`, `mouselook.cpp`,
+  `TouchPad.java`): a pé, arrastar o dedo no lado direito (ou em
+  Atirar/Mira/Alt) gira a visão pelo percurso do dedo, pelos mesmos hooks da
+  mira direta com mouse do Mac, como no CoD Mobile e no PUBG Mobile. A rampa
+  e o limite de velocidade do analógico do jogo deixavam o mapeamento antigo
+  (arrasto vira analógico) lento e "borrachudo". Enquanto esse hook roda, o
+  analógico direito fica centrado, então o jogo não cria giro próprio; fora
+  dele (veículos, torretas, menus) o arrasto move o analógico como antes. A
+  Sensibilidade de Visão do jogo, o zoom e o "Sensib." do editor ajustam a
+  escala. Os toques chegam sem buffer. `RES_TOUCH_LOOK=0` volta ao analógico;
+  `RES_TOUCH_DEG` define graus por 1/100 do lado menor da tela (2,4).
 
 ### Trabalho de desempenho (dezembro de 2026)
 
@@ -1138,8 +1149,11 @@ não aparece como padrão continua opcional.
   `RES_RAWSPU_REFETCH=1`, `RES_RAWSPU_WB_GUARD=1`, `SPURS_SLOT_WAKE=1`
   (acorda só o slot do SPURS que recebe trabalho), `PS3_GCM_DOORBELL=1` (o laço
   do RSX dorme até o guest dar trabalho), `PS3RECOMP_VK_SWAPCHAIN_MAX_H=1200` e antialiasing por
-  `VK_EXT_multisampled_render_to_single_sampled` (`PS3RECOMP_VK_AA_MSRTSS=1`)
-  no lugar dos alvos supersampled 2x (`PS3RECOMP_NO_2X_AA=1`).
+  `VK_EXT_multisampled_render_to_single_sampled` como opção
+  (`PS3RECOMP_VK_AA_MSRTSS=1`, desligado por padrão desde 31/12: as amostras
+  duram um render pass, e as quebras de pass no meio da cena deixavam
+  contornos brancos pontilhados em silhuetas contra o céu) no lugar dos alvos
+  supersampled 2x (`PS3RECOMP_NO_2X_AA=1`).
 - **`port/spinwait.cpp`**: o estado de cada espera fica numa tabela indexada
   pelo contexto da thread do guest em vez de `thread_local` (cada acesso era
   uma chamada ao resolvedor de TLS na biblioteca compartilhada, 5,8% da

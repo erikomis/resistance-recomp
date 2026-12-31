@@ -14,6 +14,12 @@
  *     precision/flick curve, and maps directly past Resistance's ~23.6%
  *     in-game stick deadzone (30/127) with radial 2D direction preservation
  *     and zero stop-sliding drift.
+ *   - Direct touch look (CoD Mobile style): the same drags also feed a raw
+ *     motion accumulator that mouselook.cpp's hooks apply to the player's yaw
+ *     and pitch in the game's own look code, so on foot the view turns by the
+ *     finger's travel itself, without the game's stick ramp and speed cap.
+ *     The stick is still fed (vehicles, turrets, menus); the hook zeroes the
+ *     rate the game derives from it. RES_TOUCH_LOOK=0 = stick only.
  */
 #include <cmath>
 #include <cstdint>
@@ -97,6 +103,8 @@ inline int16_t trigger_to_sdl(int32_t v)
 #include <atomic>
 #include <cstdio>
 
+extern "C" unsigned long long res_touch_direct_ms(void) __attribute__((weak));   /* mouselook.cpp */
+
 namespace {
 
 static constexpr float kDeltaScale = 1024.0f;
@@ -113,6 +121,14 @@ std::atomic<int32_t>  s_look_dx_fp{0};
 std::atomic<int32_t>  s_look_dy_fp{0};
 std::atomic<uint32_t> s_look_cancel_gen{0};
 std::atomic<int>      s_instance{-1};   /* SDL_JoystickID while attached */
+
+/* Direct look (mouselook.cpp): finger travel in layout units (1/100 of the
+ * screen's short side) times the player's touch sensitivity, fixed point. */
+std::atomic<int32_t>  s_raw_dx_fp{0};
+std::atomic<int32_t>  s_raw_dy_fp{0};
+std::atomic<uint64_t> s_raw_ms{0};      /* last look motion (CLOCK_MONOTONIC ms) */
+std::atomic<int>      s_fed_rx{0};      /* right-stick deflection fed, -127..127 */
+std::atomic<int>      s_fed_ry{0};
 
 /* Only accessed from SDL's pad-polling thread inside touch_update(). */
 float    s_carry_x = 0.0f;
@@ -139,6 +155,8 @@ void reset_axes()
     s_look_dx_fp.store(0, std::memory_order_relaxed);
     s_look_dy_fp.store(0, std::memory_order_relaxed);
     s_look_cancel_gen.fetch_add(1, std::memory_order_release);
+    s_raw_dx_fp.store(0, std::memory_order_relaxed);
+    s_raw_dy_fp.store(0, std::memory_order_relaxed);
 }
 
 void SDLCALL touch_update(void*)
@@ -188,13 +206,24 @@ void SDLCALL touch_update(void*)
 
     int16_t rx = s_axes[SDL_CONTROLLER_AXIS_RIGHTX].load(std::memory_order_relaxed);
     int16_t ry = s_axes[SDL_CONTROLLER_AXIS_RIGHTY].load(std::memory_order_relaxed);
-    if (dx_fp != 0 || dy_fp != 0 || s_carry_x != 0.0f || s_carry_y != 0.0f) {
+    /* On foot the direct look (mouselook.cpp) turns the view by the finger's
+     * travel: the stick stays centred so the game builds no turn of its own.
+     * Elsewhere (vehicles, turrets, menus) the hook is quiet and the stick
+     * takes the drags as before. */
+    const bool direct = res_touch_direct_ms &&
+                        now_ns / 1000000ull - res_touch_direct_ms() < 150;
+    if (direct) {
+        s_carry_x = 0.0f;
+        s_carry_y = 0.0f;
+    } else if (dx_fp != 0 || dy_fp != 0 || s_carry_x != 0.0f || s_carry_y != 0.0f) {
         res_touch_math::look_step((float)dx_fp / kDeltaScale,
                                   (float)dy_fp / kDeltaScale,
                                   dt_ms, s_carry_x, s_carry_y, rx, ry);
     }
     SDL_JoystickSetVirtualAxis(js, SDL_CONTROLLER_AXIS_RIGHTX, rx);
     SDL_JoystickSetVirtualAxis(js, SDL_CONTROLLER_AXIS_RIGHTY, ry);
+    s_fed_rx.store(rx / 258, std::memory_order_relaxed);
+    s_fed_ry.store(ry / 258, std::memory_order_relaxed);
 }
 
 /* The device index of our controller now (indices move as devices come and go). */
@@ -301,6 +330,44 @@ JNIEXPORT void JNICALL Java_io_github_resistancerecomp_TouchPad_nativeLookCancel
     s_look_dx_fp.store(0, std::memory_order_relaxed);
     s_look_dy_fp.store(0, std::memory_order_relaxed);
     s_look_cancel_gen.fetch_add(1, std::memory_order_release);
+    /* raw travel already made stays: the next look frame applies it */
+}
+
+/* Finger travel for the direct look, in layout units x sensitivity. */
+JNIEXPORT void JNICALL Java_io_github_resistancerecomp_TouchPad_nativeLookRaw(
+    JNIEnv*, jclass, jfloat dxU, jfloat dyU)
+{
+    auto to_fp = [](jfloat v) -> int32_t {
+        if (!(v == v)) return 0;
+        const float c = v > 200.0f ? 200.0f : (v < -200.0f ? -200.0f : v);
+        return (int32_t)std::lround(c * kDeltaScale);
+    };
+    const int32_t dx = to_fp(dxU), dy = to_fp(dyU);
+    if (dx != 0) s_raw_dx_fp.fetch_add(dx, std::memory_order_release);
+    if (dy != 0) s_raw_dy_fp.fetch_add(dy, std::memory_order_release);
+    if (dx != 0 || dy != 0) s_raw_ms.store(touch_mono_ns() / 1000000ull, std::memory_order_release);
+}
+
+/* For mouselook.cpp (same contract as cellPad_host_mouse_look_state/_take):
+ * 1 while the touch look drove the right stick in the last 200 ms; fed_rx/ry
+ * = the deflection it fed (-127..127), whose sign tells the hook which way
+ * the game turns. */
+int res_touch_look_state(int* fed_rx, int* fed_ry)
+{
+    if (fed_rx) *fed_rx = s_fed_rx.load(std::memory_order_relaxed);
+    if (fed_ry) *fed_ry = s_fed_ry.load(std::memory_order_relaxed);
+    if (s_instance.load(std::memory_order_acquire) < 0) return 0;
+    const uint64_t t = s_raw_ms.load(std::memory_order_acquire);
+    return t && touch_mono_ns() / 1000000ull - t < 200;
+}
+
+/* The travel since the last take (layout units x sensitivity); returns the
+ * state above. */
+int res_touch_look_take(float* dx, float* dy)
+{
+    *dx = (float)s_raw_dx_fp.exchange(0, std::memory_order_acq_rel) / kDeltaScale;
+    *dy = (float)s_raw_dy_fp.exchange(0, std::memory_order_acq_rel) / kDeltaScale;
+    return res_touch_look_state(nullptr, nullptr);
 }
 
 }  // extern "C"
