@@ -1098,7 +1098,9 @@ listed as a default stays opt-in.
   clock (29.3 vs 27.0, three runs each).
 - **Android defaults** (`port/res_android.cpp`, `env.txt` overrides them):
   `RES_JOB_WAIT=1`, `VK_INDEX_CACHE=1`, `VK_DS_SPLIT=1`, `VK_SUB_BATCH_MAX=0`,
-  `RES_RAWSPU_REFETCH=1`, `RES_RAWSPU_WB_GUARD=1`, `SPURS_SLOT_WAKE=1` (wake
+  `RES_RAWSPU_REFETCH=1` (since 01/01 a refetch that finds image 2's type
+  0xFFFF, the next command for image 3, keeps waiting and on timeout restores
+  the first copy), `RES_RAWSPU_WB_GUARD=1`, `SPURS_SLOT_WAKE=1` (wake
   only the SPURS slot given work), `PS3_GCM_DOORBELL=1` (the RSX loop sleeps
   until the guest gives it work), `PS3RECOMP_VK_SWAPCHAIN_MAX_H=1200`, and anti-aliasing through
   `VK_EXT_multisampled_render_to_single_sampled` available as an opt-in

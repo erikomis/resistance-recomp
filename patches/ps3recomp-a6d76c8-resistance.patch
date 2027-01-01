@@ -49929,7 +49929,7 @@ index 0000000..5809552
 +    return s_fails ? 1 : 0;
 +}
 diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
-index 59f5e4b..e5e1976 100644
+index 59f5e4b..3f85ab1 100644
 --- a/runtime/spu/spu_channels.c
 +++ b/runtime/spu/spu_channels.c
 @@ -16,18 +16,36 @@
@@ -51273,7 +51273,7 @@ index 59f5e4b..e5e1976 100644
          const uint32_t return_pc = ctx->drain_ret_pc;
          uint32_t result = spu_interp_run_until(ctx, pc, return_pc);
          /* A live interpreter rejoin is a transfer, not a host return. Nested
-@@ -2116,14 +2587,386 @@ static int spu_smc_microstep(spu_context* ctx)
+@@ -2116,14 +2587,396 @@ static int spu_smc_microstep(spu_context* ctx)
      return 0;
  }
  
@@ -51307,7 +51307,12 @@ index 59f5e4b..e5e1976 100644
 + * When the type field just fetched carries the done mark, fetch again, as if
 + * the DMA had completed a little later (always a legal MFC schedule), until the
 + * PPU's rewrite lands or 5 ms pass. On timeout the stale copy stays, exactly as
-+ * without this. The special values 0xFFFE/0xFFFF are not marks and pass. */
++ * without this. The special values 0xFFFE/0xFFFF are not marks and pass on a
++ * first fetch; but a refetch that finds image 2's type 0xFFFF has caught the
++ * PPU's NEXT command, one for image 3 alone (l52_h3p 12/31: image 2 dispatched
++ * that 0xFFFF through its table, read past the end of local store and
++ * stopped). That copy is no command for image 2, so it counts as not yet
++ * rewritten: keep fetching, and on timeout go back to the stale copy. */
 +static int rawspu_wbguard_on(void);
 +static int rawspu_refetch_on(void)
 +{
@@ -51330,17 +51335,22 @@ index 59f5e4b..e5e1976 100644
 +    if (!rawspu_cmd_marked(ctx, lsa)) return;
 +    static unsigned long long s_hit, s_ok, s_timeout;
 +    s_hit++;
-+    uint8_t stale[32];
-+    memcpy(stale, ctx->ls + lsa, 32);
++    uint8_t stale[0x100];
++    memcpy(stale, ctx->ls + lsa, size);
 +    const uint64_t t0 = spu_ch_now_ns();
 +    int clean = 0;
 +    while (spu_ch_now_ns() - t0 < 5000000ull) {
 +        for (int k = 0; k < 64; k++) YieldProcessor();
 +        memcpy(ctx->ls + lsa, vm_base + ea, size);
 +        __atomic_thread_fence(__ATOMIC_ACQUIRE);
-+        if (!rawspu_cmd_marked(ctx, lsa)) { clean = 1; break; }
++        if (!rawspu_cmd_marked(ctx, lsa) &&
++            !(ctx->image_id == 2 && ctx->ls[(lsa + 0x18u) & SPU_LS_MASK] == 0xFFu &&
++              ctx->ls[(lsa + 0x19u) & SPU_LS_MASK] == 0xFFu)) { clean = 1; break; }
 +    }
 +    if (clean) s_ok++; else s_timeout++;
++    /* Timed out: what the last refetch left may be the next command for image
++     * 3 (above); the copy first fetched is the one this take was for. */
++    if (!clean) memcpy(ctx->ls + lsa, stale, size);
 +    /* No rewrite came: the mark was written back over a NEWER command, which
 +     * is gone from memory (l41_rf6: the same command published again, its
 +     * header restored with the old mark). With RES_RAWSPU_WB_GUARD on as well,
@@ -51660,7 +51670,7 @@ index 59f5e4b..e5e1976 100644
      /* Interrupt-return register restore (see spu_drain.c spu_irq_regs_save):
       * the WWS handler's save/restore shim lives at unlifted top-of-LS, so we
       * enforce the preserve-all-registers hardware contract here -- the first
-@@ -2157,10 +3000,36 @@ void spu_indirect_branch(spu_context* ctx)
+@@ -2157,10 +3010,36 @@ void spu_indirect_branch(spu_context* ctx)
              /* cellSpursModulePoll: report "no contention — keep running".
               * (The host scheduler admits bounded workers; this service does not preempt.) */
              unsigned n = ++g_spurs_pm_polls;
@@ -51699,7 +51709,7 @@ index 59f5e4b..e5e1976 100644
              ctx->pc = ctx->gpr[0]._u32[0] & SPU_LS_MASK;
              return;
          }
-@@ -2268,7 +3137,7 @@ void spu_indirect_branch(spu_context* ctx)
+@@ -2268,7 +3147,7 @@ void spu_indirect_branch(spu_context* ctx)
               * Resume at depth zero so SPU_RET follows the restored guest link. */
              ctx->resident_task = ti;
              g_spu_trampoline_fn = 0;
@@ -51708,7 +51718,7 @@ index 59f5e4b..e5e1976 100644
          }
          if (!ti && !ctx->resident_task) ti = spu_taskset_task_image(ctx->pc);
          if (ti) ctx->resident_task = ti;
-@@ -2278,6 +3147,15 @@ void spu_indirect_branch(spu_context* ctx)
+@@ -2278,6 +3157,15 @@ void spu_indirect_branch(spu_context* ctx)
       * is 0 outside the region, so this only ever fires for genuine task code.) */
      spu_fn fn = NULL;
      int code_owner = 0;
@@ -51724,7 +51734,7 @@ index 59f5e4b..e5e1976 100644
      for (unsigned slot = 0; slot < 4; ++slot) {
          if (ctx->resident_code[slot].image_id && ctx->pc >= ctx->resident_code[slot].lsa &&
              ctx->pc - ctx->resident_code[slot].lsa < ctx->resident_code[slot].size) {
-@@ -2293,6 +3171,8 @@ void spu_indirect_branch(spu_context* ctx)
+@@ -2293,6 +3181,8 @@ void spu_indirect_branch(spu_context* ctx)
       * may also be registered (historical junk lifts) and must lose. */
      if (!code_owner && !fn && ctx->resident_ovl) fn = spu_lookup(ctx->pc, ctx->resident_ovl);
      if (!code_owner && !fn) fn = spu_lookup(ctx->pc, ctx->image_id);

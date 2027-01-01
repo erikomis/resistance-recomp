@@ -1146,7 +1146,9 @@ não aparece como padrão continua opcional.
   clock (29,3 contra 27,0, três execuções de cada).
 - **Padrões no Android** (`port/res_android.cpp`, o `env.txt` sobrepõe):
   `RES_JOB_WAIT=1`, `VK_INDEX_CACHE=1`, `VK_DS_SPLIT=1`, `VK_SUB_BATCH_MAX=0`,
-  `RES_RAWSPU_REFETCH=1`, `RES_RAWSPU_WB_GUARD=1`, `SPURS_SLOT_WAKE=1`
+  `RES_RAWSPU_REFETCH=1` (desde 01/01, uma rebusca que encontra o tipo 0xFFFF
+  na imagem 2, que é o próximo comando da imagem 3, continua esperando e, se o
+  tempo acabar, restaura a primeira cópia), `RES_RAWSPU_WB_GUARD=1`, `SPURS_SLOT_WAKE=1`
   (acorda só o slot do SPURS que recebe trabalho), `PS3_GCM_DOORBELL=1` (o laço
   do RSX dorme até o guest dar trabalho), `PS3RECOMP_VK_SWAPCHAIN_MAX_H=1200` e antialiasing por
   `VK_EXT_multisampled_render_to_single_sampled` como opção
